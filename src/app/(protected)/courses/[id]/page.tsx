@@ -1,0 +1,93 @@
+import { notFound } from "next/navigation";
+import { requireProfile } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import CourseDetailClient from "@/components/CourseDetailClient";
+import type {
+  Assessment,
+  AssignmentSubmission,
+  Course,
+  Enrollment,
+  Material,
+  QuizAttempt,
+} from "@/types/database";
+
+export default async function CourseDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const profile = await requireProfile();
+  const supabase = await createClient();
+
+  const { data: course } = await supabase
+    .from("courses")
+    .select("*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email)")
+    .eq("id", id)
+    .single();
+
+  if (!course) {
+    notFound();
+  }
+
+  const canManage =
+    profile.role === "super_admin" ||
+    (profile.role === "dosen" && course.dosen_id === profile.id);
+
+  const [{ data: materials }, { data: assessments }, { data: enrollments }] =
+    await Promise.all([
+      supabase
+        .from("materials")
+        .select("*")
+        .eq("course_id", id)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("assessments")
+        .select("*")
+        .eq("course_id", id)
+        .order("due_date", { ascending: true }),
+      canManage
+        ? supabase
+            .from("enrollments")
+            .select("*, student:profiles!enrollments_student_id_fkey(*)")
+            .eq("course_id", id)
+            .order("enrolled_at", { ascending: false })
+        : Promise.resolve({ data: [] }),
+    ]);
+
+  // Ambil status pengerjaan mahasiswa untuk tiap asesmen
+  const assessmentIds = (assessments || []).map((a) => a.id);
+  let myAttempts: QuizAttempt[] = [];
+  let mySubmissions: AssignmentSubmission[] = [];
+
+  if (assessmentIds.length > 0 && profile.role === "mahasiswa") {
+    const [{ data: attemptsData }, { data: submissionsData }] = await Promise.all([
+      supabase
+        .from("quiz_attempts")
+        .select("*")
+        .in("assessment_id", assessmentIds)
+        .eq("student_id", profile.id)
+        .eq("is_test_attempt", false),
+      supabase
+        .from("assignment_submissions")
+        .select("*")
+        .in("assessment_id", assessmentIds)
+        .eq("student_id", profile.id),
+    ]);
+    myAttempts = (attemptsData as QuizAttempt[]) || [];
+    mySubmissions = (submissionsData as AssignmentSubmission[]) || [];
+  }
+
+  return (
+    <CourseDetailClient
+      profile={profile}
+      course={course as Course}
+      canManage={canManage}
+      initialMaterials={(materials as Material[]) || []}
+      initialAssessments={(assessments as Assessment[]) || []}
+      initialEnrollments={(enrollments as Enrollment[]) || []}
+      myAttempts={myAttempts}
+      mySubmissions={mySubmissions}
+    />
+  );
+}

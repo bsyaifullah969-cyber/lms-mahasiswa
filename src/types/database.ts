@@ -1,0 +1,122 @@
+export type UserRole = "super_admin" | "dosen" | "mahasiswa";
+export type AssessmentType = "quiz" | "assignment";
+export type QuestionType = "multiple_choice" | "essay";
+
+export interface Profile {
+  id: string;
+  email: string;
+  full_name: string;
+  nim: string | null;
+  role: UserRole;
+  created_at: string;
+}
+
+export interface Course {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  semester: string | null;
+  dosen_id: string | null;
+  created_at: string;
+  dosen?: Pick<Profile, "id" | "full_name" | "email"> | null;
+}
+
+export interface Enrollment {
+  id: string;
+  course_id: string;
+  student_id: string;
+  enrolled_at: string;
+  student?: Profile;
+}
+
+export interface Material {
+  id: string;
+  course_id: string;
+  title: string;
+  description: string | null;
+  content: string | null;
+  file_url: string | null;
+  file_name: string | null;
+  external_url: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface Assessment {
+  id: string;
+  course_id: string;
+  title: string;
+  description: string | null;
+  type: AssessmentType;
+  due_date: string;
+  duration_minutes: number | null;
+  is_published: boolean;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface QuestionOption {
+  key: string;
+  text: string;
+}
+
+export interface Question {
+  id: string;
+  assessment_id: string;
+  type: QuestionType;
+  question_text: string;
+  options: QuestionOption[];
+  correct_option: string | null;
+  points: number;
+  order_index: number;
+  created_at: string;
+}
+
+export interface ActivityLogEntry {
+  event: "tab_hidden" | "window_blur" | "tab_returned" | "quiz_started" | "quiz_submitted";
+  timestamp: string;
+  detail?: string;
+  away_seconds?: number;
+}
+
+export interface QuizAttempt {
+  id: string;
+  assessment_id: string;
+  student_id: string;
+  started_at: string;
+  submitted_at: string | null;
+  status: "in_progress" | "submitted";
+  auto_score: number;
+  manual_score: number;
+  total_score: number;
+  max_score: number;
+  tab_switch_count: number;
+  activity_logs: ActivityLogEntry[];
+  is_test_attempt: boolean;
+  student?: Profile;
+}
+
+export interface QuizAnswer {
+  id: string;
+  attempt_id: string;
+  question_id: string;
+  selected_option: string | null;
+  essay_answer: string | null;
+  is_correct: boolean | null;
+  points_awarded: number;
+  question?: Question;
+}
+
+export interface AssignmentSubmission {
+  id: string;
+  assessment_id: string;
+  student_id: string;
+  file_url: string;
+  file_name: string;
+  notes: string | null;
+  submitted_at: string;
+  grade: number | null;
+  feedback: string | null;
+  student?: Profile;
+}

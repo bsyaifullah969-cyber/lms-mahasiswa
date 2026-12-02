@@ -1,0 +1,28 @@
+import { requireProfile } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import AdminCoursesClient from "@/components/AdminCoursesClient";
+import type { Course, Profile } from "@/types/database";
+
+export default async function AdminCoursesPage() {
+  await requireProfile(["super_admin"]);
+  const supabase = await createClient();
+
+  const [{ data: courses }, { data: dosenList }] = await Promise.all([
+    supabase
+      .from("courses")
+      .select("*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email)")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("profiles")
+      .select("id, full_name, email, role")
+      .in("role", ["dosen", "super_admin"])
+      .order("full_name"),
+  ]);
+
+  return (
+    <AdminCoursesClient
+      initialCourses={(courses as Course[]) || []}
+      dosenList={(dosenList as Pick<Profile, "id" | "full_name" | "email" | "role">[]) || []}
+    />
+  );
+}
