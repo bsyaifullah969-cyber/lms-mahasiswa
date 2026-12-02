@@ -35,6 +35,7 @@ import {
   Loader2,
   ListChecks,
   Lock,
+  BarChart3,
 } from "lucide-react";
 
 interface Props {
@@ -46,6 +47,8 @@ interface Props {
   initialEnrollments: Enrollment[];
   myAttempts: QuizAttempt[];
   mySubmissions: AssignmentSubmission[];
+  courseAttempts: QuizAttempt[];
+  courseSubmissions: AssignmentSubmission[];
 }
 
 interface ParsedStudent {
@@ -71,11 +74,13 @@ export default function CourseDetailClient({
   initialEnrollments,
   myAttempts,
   mySubmissions,
+  courseAttempts,
+  courseSubmissions,
 }: Props) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"materials" | "assessments" | "students">(
-    "materials"
-  );
+  const [activeTab, setActiveTab] = useState<
+    "materials" | "assessments" | "students" | "grades"
+  >("materials");
 
   // State Materi
   const [materials, setMaterials] = useState<Material[]>(initialMaterials);
@@ -312,6 +317,64 @@ export default function CourseDetailClient({
     setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
   }
 
+  // --- REKAP & EXPORT NILAI KE EXCEL ---
+  function getStudentAssessmentScore(studentId: string, assessment: Assessment): number | null {
+    if (assessment.type === "quiz") {
+      const attempt = courseAttempts.find(
+        (a) => a.assessment_id === assessment.id && a.student_id === studentId
+      );
+      return attempt ? Number(attempt.total_score) : null;
+    } else {
+      const sub = courseSubmissions.find(
+        (s) => s.assessment_id === assessment.id && s.student_id === studentId
+      );
+      return sub && sub.grade !== null ? Number(sub.grade) : null;
+    }
+  }
+
+  const sortedEnrollments = [...enrollments].sort((a, b) => {
+    const stA = Array.isArray(a.student) ? a.student[0] : a.student;
+    const stB = Array.isArray(b.student) ? b.student[0] : b.student;
+    return (stA?.nim || "").localeCompare(stB?.nim || "");
+  });
+
+  function handleExportGradesExcel() {
+    if (sortedEnrollments.length === 0) {
+      alert("Belum ada mahasiswa yang terdaftar pada matakuliah ini.");
+      return;
+    }
+
+    // Format kolom: NO | NIM | Nama | Jenis Asesmen 1 | Jenis Asesmen 2 | ...
+    const rows = sortedEnrollments.map((en, idx) => {
+      const st = Array.isArray(en.student) ? en.student[0] : en.student;
+      const rowObj: Record<string, string | number> = {
+        NO: idx + 1,
+        NIM: st?.nim || "-",
+        Nama: st?.full_name || "-",
+      };
+
+      assessments.forEach((asmt, asIdx) => {
+        const typeTag = asmt.type === "quiz" ? "Kuis" : "Penugasan";
+        const colName = `${asIdx + 1}. ${asmt.title} (${typeTag})`;
+        const score = st?.id ? getStudentAssessmentScore(st.id, asmt) : null;
+        rowObj[colName] = score !== null ? score : "-";
+      });
+
+      return rowObj;
+    });
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws["!cols"] = [
+      { wch: 6 },
+      { wch: 16 },
+      { wch: 28 },
+      ...assessments.map(() => ({ wch: 24 })),
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Rekap_Nilai");
+    XLSX.writeFile(wb, `rekap_nilai_${course.code}.xlsx`);
+  }
+
   return (
     <div className="space-y-6">
       {/* Header Matakuliah */}
@@ -366,17 +429,31 @@ export default function CourseDetailClient({
         </button>
 
         {canManage && (
-          <button
-            onClick={() => setActiveTab("students")}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
-              activeTab === "students"
-                ? "border-indigo-600 text-indigo-600"
-                : "border-transparent text-slate-500 hover:text-slate-800"
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            Mahasiswa &amp; Import Excel ({enrollments.length})
-          </button>
+          <>
+            <button
+              onClick={() => setActiveTab("students")}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
+                activeTab === "students"
+                  ? "border-indigo-600 text-indigo-600"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              Mahasiswa &amp; Import Excel ({enrollments.length})
+            </button>
+
+            <button
+              onClick={() => setActiveTab("grades")}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition whitespace-nowrap cursor-pointer ${
+                activeTab === "grades"
+                  ? "border-indigo-600 text-indigo-600"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+              Rekap &amp; Export Nilai
+            </button>
+          </>
         )}
       </div>
 
@@ -965,6 +1042,106 @@ export default function CourseDetailClient({
                     <tr>
                       <td colSpan={4} className="px-5 py-8 text-center text-slate-500">
                         Belum ada mahasiswa yang terdaftar. Silakan import dari Excel di atas.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: REKAP & EXPORT NILAI KE EXCEL */}
+      {activeTab === "grades" && canManage && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-semibold text-slate-900 flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                Rekap Nilai Mahasiswa — {course.code}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Format Export Excel:{" "}
+                <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                  NO | NIM | Nama | Asesmen 1 | Asesmen 2 | Asesmen 3 ...
+                </code>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleExportGradesExcel}
+              disabled={sortedEnrollments.length === 0}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Export Nilai ke Excel (.xlsx)
+            </button>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-3 whitespace-nowrap">NO</th>
+                    <th className="px-4 py-3 whitespace-nowrap">NIM</th>
+                    <th className="px-4 py-3 whitespace-nowrap">Nama</th>
+                    {assessments.map((asmt, idx) => (
+                      <th key={asmt.id} className="px-4 py-3 whitespace-nowrap">
+                        <div>
+                          {idx + 1}. {asmt.title}
+                        </div>
+                        <div className="text-[10px] font-normal text-slate-400">
+                          {asmt.type === "quiz" ? "Kuis / Soal" : "Penugasan"}
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sortedEnrollments.map((en, idx) => {
+                    const st = Array.isArray(en.student) ? en.student[0] : en.student;
+                    return (
+                      <tr key={en.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3 text-slate-500 font-mono text-xs">
+                          {idx + 1}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs font-semibold text-slate-700 whitespace-nowrap">
+                          {st?.nim || "-"}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
+                          {st?.full_name || "-"}
+                        </td>
+                        {assessments.map((asmt) => {
+                          const score = st?.id
+                            ? getStudentAssessmentScore(st.id, asmt)
+                            : null;
+                          return (
+                            <td
+                              key={asmt.id}
+                              className="px-4 py-3 font-mono text-xs whitespace-nowrap"
+                            >
+                              {score !== null ? (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">
+                                  {score}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">-</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                  {sortedEnrollments.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={3 + assessments.length}
+                        className="px-5 py-8 text-center text-slate-500"
+                      >
+                        Belum ada mahasiswa yang terdaftar pada matakuliah ini.
                       </td>
                     </tr>
                   )}

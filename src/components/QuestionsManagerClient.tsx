@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
 import type { Assessment, Question, QuestionType } from "@/types/database";
 import {
@@ -15,6 +16,12 @@ import {
   Loader2,
   ListChecks,
   AlignLeft,
+  FileSpreadsheet,
+  Download,
+  Upload,
+  Pencil,
+  Save,
+  X,
 } from "lucide-react";
 
 interface Props {
@@ -22,6 +29,17 @@ interface Props {
   courseName: string;
   assessment: Assessment;
   initialQuestions: Question[];
+}
+
+interface ParsedMcqRow {
+  noSoal: number;
+  pertanyaan: string;
+  pilihanA: string;
+  pilihanB: string;
+  pilihanC: string;
+  pilihanD: string;
+  pilihanBenar: string;
+  poin: number;
 }
 
 export default function QuestionsManagerClient({
@@ -32,6 +50,8 @@ export default function QuestionsManagerClient({
 }: Props) {
   const router = useRouter();
   const [questions, setQuestions] = useState<Question[]>(initialQuestions);
+
+  // State Form Tambah Soal Manual
   const [type, setType] = useState<QuestionType>("multiple_choice");
   const [questionText, setQuestionText] = useState("");
   const [points, setPoints] = useState("10");
@@ -42,8 +62,27 @@ export default function QuestionsManagerClient({
   const [correctOption, setCorrectOption] = useState("A");
   const [loading, setLoading] = useState(false);
 
-  const totalPoints = questions.reduce((acc, q) => acc + q.points, 0);
+  // State Import/Export Excel Soal Pilihan Ganda
+  const [parsedMcq, setParsedMcq] = useState<ParsedMcqRow[]>([]);
+  const [importPoints, setImportPoints] = useState("10");
+  const [importLoading, setImportLoading] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
 
+  // State Edit Soal (PG & Essay)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [editPoints, setEditPoints] = useState("10");
+  const [editOptA, setEditOptA] = useState("");
+  const [editOptB, setEditOptB] = useState("");
+  const [editOptC, setEditOptC] = useState("");
+  const [editOptD, setEditOptD] = useState("");
+  const [editCorrect, setEditCorrect] = useState("A");
+  const [editSaving, setEditSaving] = useState(false);
+
+  const totalPoints = questions.reduce((acc, q) => acc + q.points, 0);
+  const mcqQuestions = questions.filter((q) => q.type === "multiple_choice");
+
+  // --- TAMBAH SOAL MANUAL ---
   async function handleAddQuestion(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
@@ -95,6 +134,241 @@ export default function QuestionsManagerClient({
     router.refresh();
   }
 
+  // --- TEMPLATE, IMPORT & EXPORT EXCEL SOAL PILIHAN GANDA ---
+  function handleDownloadQuestionTemplate() {
+    const sample = [
+      {
+        "No Soal": 1,
+        Pertanyaan: "Protokol yang digunakan untuk mentransfer halaman web secara aman adalah?",
+        "Pilihan A": "HTTP",
+        "Pilihan B": "HTTPS",
+        "Pilihan C": "FTP",
+        "Pilihan D": "SMTP",
+        "Pilihan Benar": "B",
+      },
+      {
+        "No Soal": 2,
+        Pertanyaan: "Perangkat jaringan yang bekerja pada Layer 3 (Network Layer) OSI adalah?",
+        "Pilihan A": "Hub",
+        "Pilihan B": "Repeater",
+        "Pilihan C": "Router",
+        "Pilihan D": "Switch Layer 2",
+        "Pilihan Benar": "C",
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sample);
+    ws["!cols"] = [
+      { wch: 10 },
+      { wch: 50 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 15 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Soal_PG");
+    XLSX.writeFile(wb, `template_soal_pg.xlsx`);
+  }
+
+  function handleExportQuestionsExcel() {
+    if (mcqQuestions.length === 0) {
+      alert("Belum ada soal Pilihan Ganda untuk diekspor.");
+      return;
+    }
+
+    const rows = mcqQuestions.map((q, idx) => {
+      const getOpt = (key: string) =>
+        (q.options || []).find((o) => o.key.toUpperCase() === key)?.text || "";
+      return {
+        "No Soal": idx + 1,
+        Pertanyaan: q.question_text,
+        "Pilihan A": getOpt("A"),
+        "Pilihan B": getOpt("B"),
+        "Pilihan C": getOpt("C"),
+        "Pilihan D": getOpt("D"),
+        "Pilihan Benar": q.correct_option || "",
+      };
+    });
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws["!cols"] = [
+      { wch: 10 },
+      { wch: 50 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 15 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Soal_PG");
+    const safeTitle = assessment.title.replace(/[^a-zA-Z0-9_-]/g, "_");
+    XLSX.writeFile(wb, `soal_pg_${safeTitle}.xlsx`);
+  }
+
+  function handleExcelFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportMsg(null);
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const data = evt.target?.result;
+      const wb = XLSX.read(data, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
+
+      const defaultPoin = Math.max(1, Number(importPoints) || 10);
+
+      const parsed: ParsedMcqRow[] = rawRows
+        .map((row, idx) => {
+          const findVal = (patterns: string[]) => {
+            const key = Object.keys(row).find((k) => {
+              const norm = k.toLowerCase().replace(/[^a-z0-9]/g, "");
+              return patterns.some((p) => norm === p || norm.includes(p));
+            });
+            return key ? String(row[key] ?? "").trim() : "";
+          };
+
+          const noRaw = findVal(["nosoal", "no"]);
+          const pertanyaan = findVal(["pertanyaan", "soal", "question"]);
+          const pilihanA = findVal(["pilihana", "opsia", "a"]);
+          const pilihanB = findVal(["pilihanb", "opsib", "b"]);
+          const pilihanC = findVal(["pilihanc", "opsic", "c"]);
+          const pilihanD = findVal(["pilihand", "opsid", "d"]);
+          const benarRaw = findVal(["pilihanbenar", "kunci", "benar", "jawaban"]).toUpperCase();
+          const pilihanBenar = ["A", "B", "C", "D"].includes(benarRaw.charAt(0))
+            ? benarRaw.charAt(0)
+            : "A";
+          const poinRaw = Number(findVal(["poin", "bobot", "points"]));
+
+          return {
+            noSoal: Number(noRaw) || idx + 1,
+            pertanyaan,
+            pilihanA,
+            pilihanB,
+            pilihanC,
+            pilihanD,
+            pilihanBenar,
+            poin: poinRaw > 0 ? poinRaw : defaultPoin,
+          };
+        })
+        .filter((r) => r.pertanyaan.length > 0);
+
+      setParsedMcq(parsed);
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  async function handleConfirmImportMcq() {
+    if (parsedMcq.length === 0) return;
+    setImportLoading(true);
+    setImportMsg(null);
+    const supabase = createClient();
+
+    const baseIndex = questions.length;
+    const payload = parsedMcq.map((r, idx) => ({
+      assessment_id: assessment.id,
+      type: "multiple_choice" as const,
+      question_text: r.pertanyaan,
+      options: [
+        { key: "A", text: r.pilihanA },
+        { key: "B", text: r.pilihanB },
+        { key: "C", text: r.pilihanC },
+        { key: "D", text: r.pilihanD },
+      ].filter((o) => o.text.length > 0),
+      correct_option: r.pilihanBenar,
+      points: r.poin,
+      order_index: baseIndex + idx + 1,
+    }));
+
+    const { data, error } = await supabase
+      .from("questions")
+      .insert(payload)
+      .select();
+
+    setImportLoading(false);
+    if (error) {
+      alert("Gagal mengimpor soal: " + error.message);
+      return;
+    }
+
+    setQuestions((prev) => [...prev, ...((data as Question[]) || [])]);
+    setImportMsg(`${data?.length || 0} soal Pilihan Ganda berhasil diimpor dari Excel!`);
+    setParsedMcq([]);
+    router.refresh();
+  }
+
+  // --- EDIT SOAL (PILIHAN GANDA & ESSAY) ---
+  function startEditing(q: Question) {
+    setEditingId(q.id);
+    setEditText(q.question_text);
+    setEditPoints(String(q.points));
+    if (q.type === "multiple_choice") {
+      const getOpt = (key: string) =>
+        (q.options || []).find((o) => o.key.toUpperCase() === key)?.text || "";
+      setEditOptA(getOpt("A"));
+      setEditOptB(getOpt("B"));
+      setEditOptC(getOpt("C"));
+      setEditOptD(getOpt("D"));
+      setEditCorrect(q.correct_option || "A");
+    }
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+  }
+
+  async function handleSaveEdit(q: Question) {
+    if (!editText.trim()) {
+      alert("Teks pertanyaan tidak boleh kosong.");
+      return;
+    }
+
+    const updatedOptions =
+      q.type === "multiple_choice"
+        ? [
+            { key: "A", text: editOptA.trim() },
+            { key: "B", text: editOptB.trim() },
+            { key: "C", text: editOptC.trim() },
+            { key: "D", text: editOptD.trim() },
+          ].filter((o) => o.text.length > 0)
+        : [];
+
+    if (q.type === "multiple_choice" && updatedOptions.length < 2) {
+      alert("Minimal isi 2 pilihan jawaban untuk soal pilihan ganda.");
+      return;
+    }
+
+    setEditSaving(true);
+    const supabase = createClient();
+
+    const { data, error } = await supabase
+      .from("questions")
+      .update({
+        question_text: editText.trim(),
+        points: Math.max(1, Number(editPoints) || 10),
+        options: updatedOptions,
+        correct_option: q.type === "multiple_choice" ? editCorrect : null,
+      })
+      .eq("id", q.id)
+      .select()
+      .single();
+
+    setEditSaving(false);
+    if (error) {
+      alert("Gagal menyimpan perubahan soal: " + error.message);
+      return;
+    }
+
+    setQuestions((prev) =>
+      prev.map((item) => (item.id === q.id ? (data as Question) : item))
+    );
+    setEditingId(null);
+    router.refresh();
+  }
+
   async function handleDelete(id: string) {
     if (!confirm("Hapus soal ini?")) return;
     const supabase = createClient();
@@ -104,6 +378,7 @@ export default function QuestionsManagerClient({
       return;
     }
     setQuestions((prev) => prev.filter((q) => q.id !== id));
+    if (editingId === id) setEditingId(null);
     router.refresh();
   }
 
@@ -121,7 +396,8 @@ export default function QuestionsManagerClient({
             Kelola Soal: {assessment.title}
           </h1>
           <p className="text-sm text-slate-500">
-            Total {questions.length} soal · Skor maksimal {totalPoints} poin
+            Total {questions.length} soal ({mcqQuestions.length} PG,{" "}
+            {questions.length - mcqQuestions.length} Essay) · Skor maksimal {totalPoints} poin
           </p>
         </div>
 
@@ -143,14 +419,145 @@ export default function QuestionsManagerClient({
         </div>
       </div>
 
-      {/* Form Tambah Soal */}
+      {/* PANEL IMPORT & EXPORT EXCEL SOAL PILIHAN GANDA */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-semibold text-slate-900 flex items-center gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+              Import &amp; Export Soal Pilihan Ganda (Excel)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Format kolom Excel:{" "}
+              <code className="bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                No Soal | Pertanyaan | Pilihan A | Pilihan B | Pilihan C | Pilihan D | Pilihan Benar
+              </code>
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadQuestionTemplate}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Download Template Excel
+            </button>
+            <button
+              type="button"
+              onClick={handleExportQuestionsExcel}
+              disabled={mcqQuestions.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              Export Soal PG ({mcqQuestions.length})
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 border-2 border-dashed border-slate-300 rounded-xl p-4">
+          <div className="flex-1">
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleExcelFileChange}
+              className="block w-full text-sm text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 cursor-pointer"
+            />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <label className="text-xs font-medium text-slate-600">Poin default/soal:</label>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={importPoints}
+              onChange={(e) => setImportPoints(e.target.value)}
+              className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
+            />
+          </div>
+        </div>
+
+        {parsedMcq.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-slate-800">
+                Preview Soal dari Excel ({parsedMcq.length} soal terdeteksi)
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setParsedMcq([])}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmImportMcq}
+                  disabled={importLoading}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {importLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  Import {parsedMcq.length} Soal Sekarang
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-60 overflow-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 text-slate-500 sticky top-0">
+                  <tr>
+                    <th className="px-3 py-2">No</th>
+                    <th className="px-3 py-2">Pertanyaan</th>
+                    <th className="px-3 py-2">A</th>
+                    <th className="px-3 py-2">B</th>
+                    <th className="px-3 py-2">C</th>
+                    <th className="px-3 py-2">D</th>
+                    <th className="px-3 py-2">Benar</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {parsedMcq.map((r, i) => (
+                    <tr key={i}>
+                      <td className="px-3 py-2 font-mono">{r.noSoal}</td>
+                      <td className="px-3 py-2 font-medium text-slate-800 max-w-xs truncate">
+                        {r.pertanyaan}
+                      </td>
+                      <td className="px-3 py-2 text-slate-600">{r.pilihanA}</td>
+                      <td className="px-3 py-2 text-slate-600">{r.pilihanB}</td>
+                      <td className="px-3 py-2 text-slate-600">{r.pilihanC}</td>
+                      <td className="px-3 py-2 text-slate-600">{r.pilihanD}</td>
+                      <td className="px-3 py-2 font-bold text-emerald-700">
+                        {r.pilihanBenar}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {importMsg && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            {importMsg}
+          </div>
+        )}
+      </div>
+
+      {/* FORM TAMBAH SOAL MANUAL */}
       <form
         onSubmit={handleAddQuestion}
         className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4"
       >
         <h2 className="font-semibold text-slate-900 flex items-center gap-2">
           <Plus className="w-5 h-5 text-indigo-600" />
-          Tambah Soal Baru (Pilihan Ganda / Essay)
+          Tambah Soal Manual (Pilihan Ganda / Essay)
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -256,83 +663,202 @@ export default function QuestionsManagerClient({
         </div>
       </form>
 
-      {/* Daftar Soal */}
+      {/* DAFTAR SOAL + FITUR EDIT INLINE */}
       <div className="space-y-3">
         {questions.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-            Belum ada soal. Tambahkan soal Pilihan Ganda atau Essay di atas.
+            Belum ada soal. Tambahkan soal manual atau import dari Excel di atas.
           </div>
         ) : (
-          questions.map((q, index) => (
-            <div
-              key={q.id}
-              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-bold">
-                      Soal #{index + 1}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
-                        q.type === "multiple_choice"
-                          ? "bg-indigo-50 text-indigo-700"
-                          : "bg-purple-50 text-purple-700"
-                      }`}
-                    >
-                      {q.type === "multiple_choice" ? (
-                        <>
-                          <ListChecks className="w-3 h-3" /> Pilihan Ganda
-                        </>
-                      ) : (
-                        <>
-                          <AlignLeft className="w-3 h-3" /> Essay
-                        </>
-                      )}
-                    </span>
-                    <span className="text-xs font-semibold text-emerald-700">
-                      {q.points} poin
-                    </span>
-                  </div>
-                  <p className="text-sm font-medium text-slate-900 whitespace-pre-wrap pt-1">
-                    {q.question_text}
-                  </p>
-                </div>
-                <button
-                  onClick={() => handleDelete(q.id)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                  title="Hapus soal"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
+          questions.map((q, index) => {
+            const isEditing = editingId === q.id;
 
-              {q.type === "multiple_choice" && Array.isArray(q.options) && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                  {q.options.map((opt) => {
-                    const isCorrect = opt.key === q.correct_option;
-                    return (
-                      <div
-                        key={opt.key}
-                        className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs border ${
-                          isCorrect
-                            ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold"
-                            : "bg-slate-50 border-slate-200 text-slate-700"
-                        }`}
-                      >
-                        <span className="font-bold">{opt.key}.</span>
-                        <span className="flex-1">{opt.text}</span>
-                        {isCorrect && (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        )}
+            return (
+              <div
+                key={q.id}
+                className={`bg-white rounded-2xl border p-5 shadow-xs space-y-3 ${
+                  isEditing ? "border-indigo-400 ring-2 ring-indigo-100" : "border-slate-200"
+                }`}
+              >
+                {isEditing ? (
+                  /* MODE EDIT SOAL (PG MAUPUN ESSAY) */
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-indigo-700 uppercase">
+                        Edit Soal #{index + 1} (
+                        {q.type === "multiple_choice" ? "Pilihan Ganda" : "Essay"})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <label className="text-xs text-slate-600">Poin:</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={editPoints}
+                          onChange={(e) => setEditPoints(e.target.value)}
+                          className="w-20 px-2.5 py-1 rounded-lg border border-slate-300 text-xs"
+                        />
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ))
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Pertanyaan
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+
+                    {q.type === "multiple_choice" && (
+                      <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {[
+                            { key: "A", val: editOptA, set: setEditOptA },
+                            { key: "B", val: editOptB, set: setEditOptB },
+                            { key: "C", val: editOptC, set: setEditOptC },
+                            { key: "D", val: editOptD, set: setEditOptD },
+                          ].map((o) => (
+                            <div key={o.key} className="flex items-center gap-2">
+                              <span className="w-7 h-7 rounded-lg bg-white border border-slate-300 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0">
+                                {o.key}
+                              </span>
+                              <input
+                                type="text"
+                                value={o.val}
+                                onChange={(e) => o.set(e.target.value)}
+                                placeholder={`Pilihan ${o.key}`}
+                                className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">
+                            Pilihan Benar
+                          </label>
+                          <select
+                            value={editCorrect}
+                            onChange={(e) => setEditCorrect(e.target.value)}
+                            className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white"
+                          >
+                            <option value="A">Pilihan A</option>
+                            <option value="B">Pilihan B</option>
+                            <option value="C">Pilihan C</option>
+                            <option value="D">Pilihan D</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={cancelEditing}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" /> Batal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveEdit(q)}
+                        disabled={editSaving}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {editSaving ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Save className="w-3.5 h-3.5" />
+                        )}
+                        Simpan Perubahan
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  /* MODE TAMPIL SOAL */
+                  <>
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-xs font-bold">
+                            Soal #{index + 1}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
+                              q.type === "multiple_choice"
+                                ? "bg-indigo-50 text-indigo-700"
+                                : "bg-purple-50 text-purple-700"
+                            }`}
+                          >
+                            {q.type === "multiple_choice" ? (
+                              <>
+                                <ListChecks className="w-3 h-3" /> Pilihan Ganda
+                              </>
+                            ) : (
+                              <>
+                                <AlignLeft className="w-3 h-3" /> Essay
+                              </>
+                            )}
+                          </span>
+                          <span className="text-xs font-semibold text-emerald-700">
+                            {q.points} poin
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-slate-900 whitespace-pre-wrap pt-1">
+                          {q.question_text}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditing(q)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                          title="Edit soal"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(q.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Hapus soal"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {q.type === "multiple_choice" && Array.isArray(q.options) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        {q.options.map((opt) => {
+                          const isCorrect = opt.key === q.correct_option;
+                          return (
+                            <div
+                              key={opt.key}
+                              className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs border ${
+                                isCorrect
+                                  ? "bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold"
+                                  : "bg-slate-50 border-slate-200 text-slate-700"
+                              }`}
+                            >
+                              <span className="font-bold">{opt.key}.</span>
+                              <span className="flex-1">{opt.text}</span>
+                              {isCorrect && (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
     </div>
