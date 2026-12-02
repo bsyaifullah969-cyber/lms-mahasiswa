@@ -63,6 +63,7 @@ export default function AdminCoursesClient({
     dosenList[0]?.id ? [dosenList[0].id] : []
   );
   const [description, setDescription] = useState("");
+  const [enableNetSim, setEnableNetSim] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
@@ -75,6 +76,7 @@ export default function AdminCoursesClient({
   const [editKelas, setEditKelas] = useState("Kelas A");
   const [editSemester, setEditSemester] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [editEnableNetSim, setEditEnableNetSim] = useState(false);
   const [editDosenIds, setEditDosenIds] = useState<string[]>([]);
   const [editSaving, setEditSaving] = useState(false);
 
@@ -140,6 +142,8 @@ export default function AdminCoursesClient({
         semester: semester.trim(),
         dosen_id: primaryDosenId,
         description: description.trim() || null,
+        enable_network_sim:
+          enableNetSim || name.trim().toLowerCase().includes("jaringan"),
       })
       .select("id")
       .single();
@@ -180,6 +184,7 @@ export default function AdminCoursesClient({
     setCode("");
     setName("");
     setDescription("");
+    setEnableNetSim(false);
     setFeedback({ type: "success", text: "Matakuliah berhasil ditambahkan!" });
     router.refresh();
   }
@@ -191,6 +196,7 @@ export default function AdminCoursesClient({
     setEditKelas(c.kelas || "Kelas A");
     setEditSemester(c.semester || "");
     setEditDesc(c.description || "");
+    setEditEnableNetSim(!!c.enable_network_sim);
     setEditDosenIds(getCourseDosenIds(c));
   }
 
@@ -213,6 +219,7 @@ export default function AdminCoursesClient({
         kelas: editKelas.trim() || "Kelas A",
         semester: editSemester.trim() || null,
         description: editDesc.trim() || null,
+        enable_network_sim: editEnableNetSim,
         dosen_id: editDosenIds[0] || null,
       })
       .eq("id", editingCourse.id);
@@ -482,6 +489,20 @@ export default function AdminCoursesClient({
             />
           </div>
 
+          <div className="md:col-span-2">
+            <label className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer bg-cyan-50 border border-cyan-200 px-3.5 py-2.5 rounded-xl">
+              <input
+                type="checkbox"
+                checked={enableNetSim || name.toLowerCase().includes("jaringan")}
+                onChange={(e) => setEnableNetSim(e.target.checked)}
+                className="accent-cyan-600"
+              />
+              <span>
+                <strong>Aktifkan Modul Simulasi Jaringan (Packet Tracer Web)</strong> untuk matakuliah ini
+              </span>
+            </label>
+          </div>
+
           <div className="md:col-span-2 flex justify-end">
             <button
               type="submit"
@@ -604,6 +625,19 @@ export default function AdminCoursesClient({
                   onChange={(e) => setEditDesc(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer bg-cyan-50 border border-cyan-200 px-3 py-2 rounded-xl w-full">
+                  <input
+                    type="checkbox"
+                    checked={editEnableNetSim}
+                    onChange={(e) => setEditEnableNetSim(e.target.checked)}
+                    className="accent-cyan-600"
+                  />
+                  <span>
+                    <strong>Aktifkan Modul Simulasi Jaringan (Packet Tracer Web)</strong>
+                  </span>
+                </label>
               </div>
             </div>
 
@@ -860,7 +894,14 @@ export default function AdminCoursesClient({
                     </span>
                   </td>
                   <td className="px-4 py-3.5">
-                    <p className="font-medium text-slate-900">{c.name}</p>
+                    <div className="flex items-center gap-2">
+                      <p className="font-medium text-slate-900">{c.name}</p>
+                      {c.enable_network_sim && (
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-50 text-cyan-800 text-[10px] font-bold">
+                          Lab Jaringan
+                        </span>
+                      )}
+                    </div>
                     {c.description && (
                       <p className="text-xs text-slate-500 line-clamp-1">{c.description}</p>
                     )}

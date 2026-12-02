@@ -12,6 +12,7 @@ import type {
   Course,
   Enrollment,
   Material,
+  NetworkLabSubmission,
   Profile,
   QuizAttempt,
   QuizExtraAttempt,
@@ -40,6 +41,7 @@ import {
   UserCheck,
   Search,
   UserPlus,
+  Network,
 } from "lucide-react";
 
 interface Props {
@@ -51,9 +53,11 @@ interface Props {
   initialEnrollments: Enrollment[];
   myAttempts: QuizAttempt[];
   mySubmissions: AssignmentSubmission[];
+  myLabSubmissions: NetworkLabSubmission[];
   myExtraAttempts: QuizExtraAttempt[];
   courseAttempts: QuizAttempt[];
   courseSubmissions: AssignmentSubmission[];
+  courseLabSubmissions: NetworkLabSubmission[];
   allStudents: Profile[];
   managedCourses: Pick<Course, "id" | "code" | "name" | "kelas" | "semester">[];
 }
@@ -84,13 +88,17 @@ export default function CourseDetailClient({
   initialEnrollments,
   myAttempts,
   mySubmissions,
+  myLabSubmissions,
   myExtraAttempts,
   courseAttempts,
   courseSubmissions,
+  courseLabSubmissions,
   allStudents,
   managedCourses,
 }: Props) {
   const router = useRouter();
+  const hasNetworkSim =
+    !!course.enable_network_sim || course.name.toLowerCase().includes("jaringan");
   const [activeTab, setActiveTab] = useState<
     "materials" | "assessments" | "students" | "grades"
   >("materials");
@@ -113,6 +121,7 @@ export default function CourseDetailClient({
   const [asDuration, setAsDuration] = useState("60");
   const [asMaxAttempts, setAsMaxAttempts] = useState("1");
   const [asPublishNow, setAsPublishNow] = useState(false);
+  const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
 
@@ -244,6 +253,7 @@ export default function CourseDetailClient({
         duration_minutes: asType === "quiz" ? Number(asDuration) || 60 : null,
         max_attempts: asType === "quiz" ? Math.max(1, Number(asMaxAttempts) || 1) : 1,
         is_published: asType === "assignment" ? true : asPublishNow,
+        lab_instructions: asType === "network_lab" ? asLabInstructions.trim() || null : null,
         created_by: profile.id,
       })
       .select()
@@ -260,6 +270,7 @@ export default function CourseDetailClient({
     setAsDesc("");
     setAsDueDate("");
     setAsPublishNow(false);
+    setAsLabInstructions("");
     router.refresh();
   }
 
@@ -563,6 +574,11 @@ export default function CourseDetailClient({
         (a) => a.assessment_id === assessment.id && a.student_id === studentId
       );
       return attempt ? Number(attempt.total_score) : null;
+    } else if (assessment.type === "network_lab") {
+      const lab = courseLabSubmissions.find(
+        (l) => l.assessment_id === assessment.id && l.student_id === studentId
+      );
+      return lab && lab.grade !== null ? Number(lab.grade) : null;
     } else {
       const sub = courseSubmissions.find(
         (s) => s.assessment_id === assessment.id && s.student_id === studentId
@@ -904,6 +920,11 @@ export default function CourseDetailClient({
                   >
                     <option value="quiz">Kuis / Ujian (Soal PG &amp; Essay)</option>
                     <option value="assignment">Penugasan (Upload File Mahasiswa)</option>
+                    {hasNetworkSim && (
+                      <option value="network_lab">
+                        Praktikum Jaringan (Simulasi Packet Tracer)
+                      </option>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -965,6 +986,43 @@ export default function CourseDetailClient({
                     </div>
                   </>
                 )}
+                {asType === "network_lab" && (
+                  <>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Soal &amp; Instruksi Praktikum Jaringan (tampil di sidebar simulator mahasiswa)
+                      </label>
+                      <textarea
+                        rows={4}
+                        required
+                        value={asLabInstructions}
+                        onChange={(e) => setAsLabInstructions(e.target.value)}
+                        placeholder={
+                          "Contoh:\n1. Tambahkan 2 PC, 1 Switch, dan 1 Router.\n2. Konfigurasi PC1 (192.168.1.10/24, GW 192.168.1.1) dan PC2 (192.168.2.10/24, GW 192.168.2.1).\n3. Konfigurasi Router fa0/0 (192.168.1.1) dan fa0/1 (192.168.2.1) lalu aktifkan (no shutdown).\n4. Lakukan uji Ping dari PC1 ke PC2 hingga berhasil, lalu klik Kumpulkan."
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Status Publikasi Praktikum
+                      </label>
+                      <select
+                        value={asPublishNow ? "published" : "draft"}
+                        onChange={(e) => setAsPublishNow(e.target.value === "published")}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                      >
+                        <option value="draft">
+                          Simpan Draft (Belum Dimulai — TIDAK tampil di mahasiswa)
+                        </option>
+                        <option value="published">
+                          Langsung Mulai (Tampil di mahasiswa sekarang)
+                        </option>
+                      </select>
+                    </div>
+                  </>
+                )}
+
                 <div className="md:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Instruksi / Deskripsi
@@ -1008,6 +1066,7 @@ export default function CourseDetailClient({
                   (a.max_attempts || 1) + (extraRec?.extra_attempts || 0);
                 const canRetake = submittedAttempts.length < allowedAttempts;
                 const submission = mySubmissions.find((s) => s.assessment_id === a.id);
+                const labSubmission = myLabSubmissions.find((l) => l.assessment_id === a.id);
 
                 return (
                   <div
@@ -1020,12 +1079,18 @@ export default function CourseDetailClient({
                           className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                             a.type === "quiz"
                               ? "bg-indigo-50 text-indigo-700"
+                              : a.type === "network_lab"
+                              ? "bg-cyan-50 text-cyan-800"
                               : "bg-emerald-50 text-emerald-700"
                           }`}
                         >
-                          {a.type === "quiz" ? "Kuis / Soal" : "Penugasan Upload"}
+                          {a.type === "quiz"
+                            ? "Kuis / Soal"
+                            : a.type === "network_lab"
+                            ? "Praktikum Jaringan"
+                            : "Penugasan Upload"}
                         </span>
-                        {canManage && a.type === "quiz" && (
+                        {canManage && (a.type === "quiz" || a.type === "network_lab") && (
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                               a.is_published
@@ -1118,6 +1183,44 @@ export default function CourseDetailClient({
                               Histori &amp; Nilai
                             </Link>
                           </>
+                        ) : a.type === "network_lab" ? (
+                          <>
+                            {!a.is_published ? (
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePublish(a, true)}
+                                disabled={togglingPublishId === a.id}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                Mulai Praktikum
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePublish(a, false)}
+                                disabled={togglingPublishId === a.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-xs font-semibold cursor-pointer"
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                                Jadikan Draft
+                              </button>
+                            )}
+                            <Link
+                              href={`/courses/${course.id}/assessments/${a.id}/lab?preview=true`}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold"
+                            >
+                              <Network className="w-3.5 h-3.5" />
+                              Testing Lab
+                            </Link>
+                            <Link
+                              href={`/courses/${course.id}/assessments/${a.id}/results`}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                              Lihat &amp; Nilai
+                            </Link>
+                          </>
                         ) : (
                           <Link
                             href={`/courses/${course.id}/assessments/${a.id}/results`}
@@ -1164,6 +1267,28 @@ export default function CourseDetailClient({
                               </span>
                             ) : null}
                           </>
+                        ) : a.type === "network_lab" ? (
+                          <Link
+                            href={`/courses/${course.id}/assessments/${a.id}/lab`}
+                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold ${
+                              labSubmission?.status === "submitted"
+                                ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                : isPastDue
+                                ? "bg-slate-100 text-slate-500"
+                                : "bg-cyan-600 hover:bg-cyan-700 text-white"
+                            }`}
+                          >
+                            <Network className="w-3.5 h-3.5" />
+                            {labSubmission?.status === "submitted"
+                              ? labSubmission.grade !== null
+                                ? `Terkumpul · Nilai: ${labSubmission.grade}`
+                                : "Sudah Dikumpulkan"
+                              : labSubmission?.status === "draft"
+                              ? "Lanjutkan Draft Lab"
+                              : isPastDue
+                              ? "Tenggat Berakhir"
+                              : "Kerjakan Praktikum Jaringan"}
+                          </Link>
                         ) : (
                           <Link
                             href={`/courses/${course.id}/assessments/${a.id}/submit`}

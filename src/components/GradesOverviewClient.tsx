@@ -7,6 +7,7 @@ import type {
   AssignmentSubmission,
   Course,
   Enrollment,
+  NetworkLabSubmission,
   Profile,
   QuizAttempt,
 } from "@/types/database";
@@ -20,6 +21,7 @@ interface Props {
   enrollments: Pick<Enrollment, "course_id" | "student_id">[];
   attempts: QuizAttempt[];
   submissions: AssignmentSubmission[];
+  labSubmissions: NetworkLabSubmission[];
 }
 
 export default function GradesOverviewClient({
@@ -30,6 +32,7 @@ export default function GradesOverviewClient({
   enrollments,
   attempts,
   submissions,
+  labSubmissions,
 }: Props) {
   const isStudent = profile.role === "mahasiswa";
   const [selectedCourseId, setSelectedCourseId] = useState<string>("all");
@@ -101,6 +104,11 @@ export default function GradesOverviewClient({
         (a) => a.assessment_id === assessment.id && a.student_id === studentId
       );
       return at ? Number(at.total_score) : "-";
+    } else if (assessment.type === "network_lab") {
+      const lab = labSubmissions.find(
+        (l) => l.assessment_id === assessment.id && l.student_id === studentId
+      );
+      return lab && lab.grade !== null ? Number(lab.grade) : "-";
     } else {
       const sub = submissions.find(
         (s) => s.assessment_id === assessment.id && s.student_id === studentId
@@ -136,7 +144,12 @@ export default function GradesOverviewClient({
         const startCol = colIdx;
         grp.assessments.forEach((asmt, idx) => {
           row1.push(idx === 0 ? courseTitle : "");
-          const jenis = asmt.type === "quiz" ? "Quiz" : "Penugasan";
+          const jenis =
+            asmt.type === "quiz"
+              ? "Quiz"
+              : asmt.type === "network_lab"
+              ? "Praktikum Jaringan"
+              : "Penugasan";
           row2.push(`${asmt.title} (${jenis})`);
           colIdx += 1;
         });
@@ -337,7 +350,11 @@ export default function GradesOverviewClient({
                         >
                           <div>{asmt.title}</div>
                           <div className="text-[10px] font-normal text-slate-400">
-                            {asmt.type === "quiz" ? "Quiz / Ujian" : "Penugasan"}
+                            {asmt.type === "quiz"
+                              ? "Quiz / Ujian"
+                              : asmt.type === "network_lab"
+                              ? "Praktikum Jaringan"
+                              : "Penugasan"}
                           </div>
                         </th>
                       ))

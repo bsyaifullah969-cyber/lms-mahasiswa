@@ -1,5 +1,5 @@
 export type UserRole = "super_admin" | "dosen" | "mahasiswa";
-export type AssessmentType = "quiz" | "assignment";
+export type AssessmentType = "quiz" | "assignment" | "network_lab";
 export type QuestionType = "multiple_choice" | "essay";
 
 export interface Profile {
@@ -29,6 +29,7 @@ export interface Course {
   description: string | null;
   semester: string | null;
   dosen_id: string | null;
+  enable_network_sim: boolean;
   created_at: string;
   dosen?: Pick<Profile, "id" | "full_name" | "email"> | null;
   course_dosens?: CourseDosen[];
@@ -65,8 +66,63 @@ export interface Assessment {
   duration_minutes: number | null;
   max_attempts: number;
   is_published: boolean;
+  lab_instructions?: string | null;
+  initial_topology?: NetworkTopology | null;
   created_by: string | null;
   created_at: string;
+}
+
+export type NetDeviceType = "pc" | "switch" | "router" | "server" | "ap";
+
+export interface NetInterface {
+  name: string; // e.g. fa0/0, fa0/1
+  ip: string;
+  mask: string;
+  up: boolean;
+}
+
+export interface NetNode {
+  id: string;
+  type: NetDeviceType;
+  label: string;
+  x: number;
+  y: number;
+  ip: string;
+  mask: string;
+  gateway: string;
+  dns?: string;
+  interfaces?: NetInterface[]; // khusus router
+}
+
+export interface NetLink {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  sourcePort?: string;
+  targetPort?: string;
+  cableType: "straight" | "crossover" | "wireless";
+}
+
+export interface NetworkTopology {
+  nodes: NetNode[];
+  links: NetLink[];
+}
+
+export interface NetworkLabSubmission {
+  id: string;
+  assessment_id: string;
+  student_id: string;
+  topology: NetworkTopology;
+  ping_logs: { timestamp: string; source: string; target: string; success: boolean; detail: string }[];
+  status: "draft" | "submitted";
+  tab_switch_count: number;
+  total_away_seconds: number;
+  activity_logs: ActivityLogEntry[];
+  grade: number | null;
+  feedback: string | null;
+  last_saved_at: string;
+  submitted_at: string | null;
+  student?: Profile;
 }
 
 export interface QuizExtraAttempt {

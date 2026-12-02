@@ -8,6 +8,7 @@ import { detectAiEssay } from "@/lib/aiDetector";
 import type {
   Assessment,
   AssignmentSubmission,
+  NetworkLabSubmission,
   Question,
   QuizAnswer,
   QuizAttempt,
@@ -29,6 +30,7 @@ import {
   Loader2,
   Bot,
   Trash2,
+  Network,
 } from "lucide-react";
 
 interface Props {
@@ -41,6 +43,7 @@ interface Props {
   questions: Question[];
   initialAnswers: QuizAnswer[];
   initialSubmissions: AssignmentSubmission[];
+  initialLabSubmissions: NetworkLabSubmission[];
 }
 
 export default function AssessmentResultsClient({
@@ -53,6 +56,7 @@ export default function AssessmentResultsClient({
   questions,
   initialAnswers,
   initialSubmissions,
+  initialLabSubmissions,
 }: Props) {
   const router = useRouter();
   const [attempts, setAttempts] = useState<QuizAttempt[]>(initialAttempts);
@@ -128,6 +132,73 @@ export default function AssessmentResultsClient({
     });
     return init;
   });
+
+  // State Praktikum Jaringan
+  const [labSubmissions, setLabSubmissions] =
+    useState<NetworkLabSubmission[]>(initialLabSubmissions);
+  const [labGrades, setLabGrades] = useState<
+    Record<string, { grade: string; feedback: string }>
+  >(() => {
+    const init: Record<string, { grade: string; feedback: string }> = {};
+    initialLabSubmissions.forEach((l) => {
+      init[l.id] = {
+        grade: l.grade !== null ? String(l.grade) : "",
+        feedback: l.feedback || "",
+      };
+    });
+    return init;
+  });
+
+  async function handleSaveLabGrade(labId: string) {
+    setSavingId(labId);
+    const supabase = createClient();
+    const g = labGrades[labId];
+    const numericGrade = g?.grade !== "" ? Number(g.grade) : null;
+
+    const { error } = await supabase
+      .from("network_lab_submissions")
+      .update({
+        grade: numericGrade,
+        feedback: g?.feedback || null,
+      })
+      .eq("id", labId);
+
+    setSavingId(null);
+    if (error) {
+      alert("Gagal menyimpan nilai praktikum jaringan: " + error.message);
+      return;
+    }
+
+    setLabSubmissions((prev) =>
+      prev.map((l) =>
+        l.id === labId
+          ? { ...l, grade: numericGrade, feedback: g?.feedback || null }
+          : l
+      )
+    );
+    alert("Nilai & feedback Praktikum Jaringan tersimpan!");
+    router.refresh();
+  }
+
+  async function handleDeleteLabSubmission(labId: string, studentName: string) {
+    if (
+      !confirm(
+        `Hapus pengumpulan Praktikum Jaringan milik "${studentName}" agar mahasiswa bisa mengerjakan ulang?`
+      )
+    )
+      return;
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("network_lab_submissions")
+      .delete()
+      .eq("id", labId);
+    if (error) {
+      alert("Gagal menghapus pengumpulan lab: " + error.message);
+      return;
+    }
+    setLabSubmissions((prev) => prev.filter((l) => l.id !== labId));
+    router.refresh();
+  }
 
   function computeAwaySeconds(a: QuizAttempt): number {
     if (a.total_away_seconds && a.total_away_seconds > 0) {
@@ -348,11 +419,15 @@ export default function AssessmentResultsClient({
         <h1 className="text-2xl font-bold text-slate-900">
           {assessment.type === "quiz"
             ? `Histori Pengerjaan, Penalti & Kesempatan: ${assessment.title}`
+            : assessment.type === "network_lab"
+            ? `Pengumpulan Praktikum Jaringan: ${assessment.title}`
             : `Pengumpulan Penugasan: ${assessment.title}`}
         </h1>
         <p className="text-sm text-slate-500">
           {assessment.type === "quiz"
             ? "Kelola kesempatan pengerjaan Quiz, koreksi Essay, serta tinjau & approve pengurangan nilai (5 poin/detik meninggalkan tab)."
+            : assessment.type === "network_lab"
+            ? "Buka topologi simulasi jaringan mahasiswa untuk menguji Ping/konfigurasi secara langsung, lalu berikan nilai & feedback."
             : "Unduh file penugasan mahasiswa serta berikan nilai dan catatan evaluasi."}
         </p>
       </div>
@@ -845,6 +920,150 @@ export default function AssessmentResultsClient({
                 );
               })}
             </div>
+          )}
+        </div>
+      ) : assessment.type === "network_lab" ? (
+        /* MODE NETWORK LAB: DAFTAR PENGUMPULAN TOPOLOGI MAHASISWA */
+        <div className="space-y-3">
+          {labSubmissions.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
+              Belum ada mahasiswa yang mengerjakan atau mengumpulkan Praktikum Jaringan ini.
+            </div>
+          ) : (
+            labSubmissions.map((lab) => {
+              const st = Array.isArray(lab.student) ? lab.student[0] : lab.student;
+              const edit = labGrades[lab.id] || { grade: "", feedback: "" };
+              const nodeCount = lab.topology?.nodes?.length || 0;
+              const linkCount = lab.topology?.links?.length || 0;
+              const successPings = (lab.ping_logs || []).filter((p) => p.success).length;
+
+              return (
+                <div
+                  key={lab.id}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4"
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-bold text-slate-900">
+                          {st?.full_name || "Mahasiswa"}
+                        </h3>
+                        {st?.nim && (
+                          <span className="font-mono text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
+                            {st.nim}
+                          </span>
+                        )}
+                        {st?.kelas && (
+                          <span className="text-[11px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full font-semibold">
+                            {st.kelas}
+                          </span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            lab.status === "submitted"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-amber-50 text-amber-700"
+                          }`}
+                        >
+                          {lab.status === "submitted" ? "Sudah Dikumpulkan" : "Masih Draft"}
+                        </span>
+                        {lab.grade !== null && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-bold">
+                            <CheckCircle2 className="w-3 h-3" /> Nilai: {lab.grade}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Topologi: <strong>{nodeCount} perangkat</strong>,{" "}
+                        <strong>{linkCount} kabel</strong> · Ping berhasil:{" "}
+                        <strong>{successPings}x</strong> · Pelanggaran layar:{" "}
+                        <strong
+                          className={
+                            lab.tab_switch_count > 0 ? "text-red-600" : "text-emerald-600"
+                          }
+                        >
+                          {lab.tab_switch_count}x ({lab.total_away_seconds} dtk)
+                        </strong>
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Terakhir disimpan:{" "}
+                        {new Date(lab.last_saved_at).toLocaleString("id-ID")}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Link
+                        href={`/courses/${courseId}/assessments/${assessment.id}/lab?reviewStudentId=${lab.student_id}`}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold"
+                      >
+                        <Network className="w-3.5 h-3.5" />
+                        Buka &amp; Uji Topologi
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDeleteLabSubmission(lab.id, st?.full_name || "Mahasiswa")
+                        }
+                        className="p-2 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                        title="Hapus pengumpulan lab ini"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Nilai (0–100)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={edit.grade}
+                        onChange={(e) =>
+                          setLabGrades((prev) => ({
+                            ...prev,
+                            [lab.id]: { ...edit, grade: e.target.value },
+                          }))
+                        }
+                        placeholder="90"
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                        Feedback Dosen
+                      </label>
+                      <input
+                        type="text"
+                        value={edit.feedback}
+                        onChange={(e) =>
+                          setLabGrades((prev) => ({
+                            ...prev,
+                            [lab.id]: { ...edit, feedback: e.target.value },
+                          }))
+                        }
+                        placeholder="Topologi & routing sudah tepat, Ping berhasil..."
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="button"
+                        onClick={() => handleSaveLabGrade(lab.id)}
+                        disabled={savingId === lab.id}
+                        className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {savingId === lab.id ? "Menyimpan..." : "Simpan Nilai"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
       ) : (

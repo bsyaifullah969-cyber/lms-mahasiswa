@@ -6,6 +6,7 @@ import type {
   AssignmentSubmission,
   Course,
   Enrollment,
+  NetworkLabSubmission,
   Profile,
   QuizAttempt,
 } from "@/types/database";
@@ -32,6 +33,7 @@ export default async function GradesPage() {
   let enrollments: Pick<Enrollment, "course_id" | "student_id">[] = [];
   let attempts: QuizAttempt[] = [];
   let submissions: AssignmentSubmission[] = [];
+  let labSubmissions: NetworkLabSubmission[] = [];
 
   if (courseIds.length > 0) {
     const [{ data: assessmentsData }, { data: enrollmentsData }] = await Promise.all([
@@ -79,21 +81,27 @@ export default async function GradesPage() {
 
     const assessmentIds = assessments.map((a) => a.id);
     if (assessmentIds.length > 0) {
-      const [{ data: attemptsData }, { data: submissionsData }] = await Promise.all([
-        supabase
-          .from("quiz_attempts")
-          .select("*")
-          .in("assessment_id", assessmentIds)
-          .eq("is_test_attempt", false)
-          .eq("status", "submitted")
-          .order("submitted_at", { ascending: false }),
-        supabase
-          .from("assignment_submissions")
-          .select("*")
-          .in("assessment_id", assessmentIds),
-      ]);
+      const [{ data: attemptsData }, { data: submissionsData }, { data: labData }] =
+        await Promise.all([
+          supabase
+            .from("quiz_attempts")
+            .select("*")
+            .in("assessment_id", assessmentIds)
+            .eq("is_test_attempt", false)
+            .eq("status", "submitted")
+            .order("submitted_at", { ascending: false }),
+          supabase
+            .from("assignment_submissions")
+            .select("*")
+            .in("assessment_id", assessmentIds),
+          supabase
+            .from("network_lab_submissions")
+            .select("*")
+            .in("assessment_id", assessmentIds),
+        ]);
       attempts = (attemptsData as QuizAttempt[]) || [];
       submissions = (submissionsData as AssignmentSubmission[]) || [];
+      labSubmissions = (labData as NetworkLabSubmission[]) || [];
     }
   }
 
@@ -106,6 +114,7 @@ export default async function GradesPage() {
       enrollments={enrollments}
       attempts={attempts}
       submissions={submissions}
+      labSubmissions={labSubmissions}
     />
   );
 }

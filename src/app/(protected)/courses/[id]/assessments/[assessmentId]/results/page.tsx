@@ -5,6 +5,7 @@ import AssessmentResultsClient from "@/components/AssessmentResultsClient";
 import type {
   Assessment,
   AssignmentSubmission,
+  NetworkLabSubmission,
   Question,
   QuizAnswer,
   QuizAttempt,
@@ -83,6 +84,28 @@ export default async function AssessmentResultsPage({
         questions={(questions as Question[]) || []}
         initialAnswers={answers}
         initialSubmissions={[]}
+        initialLabSubmissions={[]}
+      />
+    );
+  } else if (assessment.type === "network_lab") {
+    const { data: labSubmissions } = await supabase
+      .from("network_lab_submissions")
+      .select("*, student:profiles!network_lab_submissions_student_id_fkey(*)")
+      .eq("assessment_id", assessmentId)
+      .order("last_saved_at", { ascending: false });
+
+    return (
+      <AssessmentResultsClient
+        courseId={courseId}
+        courseName={`${course.code} - ${course.name}`}
+        currentUserId={profile.id}
+        assessment={assessment as Assessment}
+        initialAttempts={[]}
+        initialExtraAttempts={[]}
+        questions={[]}
+        initialAnswers={[]}
+        initialSubmissions={[]}
+        initialLabSubmissions={(labSubmissions as NetworkLabSubmission[]) || []}
       />
     );
   } else {
@@ -103,6 +126,7 @@ export default async function AssessmentResultsPage({
         questions={[]}
         initialAnswers={[]}
         initialSubmissions={(submissions as AssignmentSubmission[]) || []}
+        initialLabSubmissions={[]}
       />
     );
   }
