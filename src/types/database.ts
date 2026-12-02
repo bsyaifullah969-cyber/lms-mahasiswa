@@ -7,7 +7,9 @@ export interface Profile {
   email: string;
   full_name: string;
   nim: string | null;
+  prodi: string | null;
   role: UserRole;
+  is_active: boolean;
   created_at: string;
 }
 
@@ -51,9 +53,19 @@ export interface Assessment {
   type: AssessmentType;
   due_date: string;
   duration_minutes: number | null;
+  max_attempts: number;
   is_published: boolean;
   created_by: string | null;
   created_at: string;
+}
+
+export interface QuizExtraAttempt {
+  id: string;
+  assessment_id: string;
+  student_id: string;
+  extra_attempts: number;
+  granted_by: string | null;
+  updated_at: string;
 }
 
 export interface QuestionOption {
@@ -92,6 +104,10 @@ export interface QuizAttempt {
   total_score: number;
   max_score: number;
   tab_switch_count: number;
+  total_away_seconds: number;
+  penalty_points: number;
+  penalty_approved: boolean;
+  penalty_approved_at: string | null;
   activity_logs: ActivityLogEntry[];
   is_test_attempt: boolean;
   student?: Profile;

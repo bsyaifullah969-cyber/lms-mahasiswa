@@ -30,7 +30,12 @@ export default function LoginPage() {
       });
 
       if (signInError) {
-        setError("Email/NIM atau password salah. Pastikan akun sudah terdaftar.");
+        const msg = signInError.message.toLowerCase();
+        if (msg.includes("banned") || msg.includes("disabled")) {
+          setError("Akun Anda sedang dinonaktifkan oleh Super Admin.");
+        } else {
+          setError("Email/NIM atau password salah. Pastikan akun sudah terdaftar dan aktif.");
+        }
         setLoading(false);
         return;
       }

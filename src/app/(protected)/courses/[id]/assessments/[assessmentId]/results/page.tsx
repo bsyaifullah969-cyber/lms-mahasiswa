@@ -8,6 +8,7 @@ import type {
   Question,
   QuizAnswer,
   QuizAttempt,
+  QuizExtraAttempt,
 } from "@/types/database";
 
 export default async function AssessmentResultsPage({
@@ -40,18 +41,23 @@ export default async function AssessmentResultsPage({
   if (!assessment) notFound();
 
   if (assessment.type === "quiz") {
-    const [{ data: attempts }, { data: questions }] = await Promise.all([
-      supabase
-        .from("quiz_attempts")
-        .select("*, student:profiles!quiz_attempts_student_id_fkey(*)")
-        .eq("assessment_id", assessmentId)
-        .order("started_at", { ascending: false }),
-      supabase
-        .from("questions")
-        .select("*")
-        .eq("assessment_id", assessmentId)
-        .order("order_index", { ascending: true }),
-    ]);
+    const [{ data: attempts }, { data: questions }, { data: extraAttempts }] =
+      await Promise.all([
+        supabase
+          .from("quiz_attempts")
+          .select("*, student:profiles!quiz_attempts_student_id_fkey(*)")
+          .eq("assessment_id", assessmentId)
+          .order("started_at", { ascending: false }),
+        supabase
+          .from("questions")
+          .select("*")
+          .eq("assessment_id", assessmentId)
+          .order("order_index", { ascending: true }),
+        supabase
+          .from("quiz_extra_attempts")
+          .select("*")
+          .eq("assessment_id", assessmentId),
+      ]);
 
     const attemptIds = (attempts || []).map((a) => a.id);
     let answers: QuizAnswer[] = [];
@@ -67,8 +73,10 @@ export default async function AssessmentResultsPage({
       <AssessmentResultsClient
         courseId={courseId}
         courseName={`${course.code} - ${course.name}`}
+        currentUserId={profile.id}
         assessment={assessment as Assessment}
         initialAttempts={(attempts as QuizAttempt[]) || []}
+        initialExtraAttempts={(extraAttempts as QuizExtraAttempt[]) || []}
         questions={(questions as Question[]) || []}
         initialAnswers={answers}
         initialSubmissions={[]}
@@ -85,8 +93,10 @@ export default async function AssessmentResultsPage({
       <AssessmentResultsClient
         courseId={courseId}
         courseName={`${course.code} - ${course.name}`}
+        currentUserId={profile.id}
         assessment={assessment as Assessment}
         initialAttempts={[]}
+        initialExtraAttempts={[]}
         questions={[]}
         initialAnswers={[]}
         initialSubmissions={(submissions as AssignmentSubmission[]) || []}

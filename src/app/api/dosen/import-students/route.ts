@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 interface StudentRow {
   nama: string;
   nim: string;
+  prodi?: string;
 }
 
 export async function POST(request: Request) {
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
 
     if (!caller || !["super_admin", "dosen"].includes(caller.role)) {
       return NextResponse.json(
-        { error: "Hanya Dosen atau Super Admin yang dapat mengimpor mahasiswa." },
+        { error: "Hanya Dosen atau Super Admin yang dapat menambahkan mahasiswa." },
         { status: 403 }
       );
     }
@@ -41,7 +42,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Jika role dosen, pastikan dia pengampu matakuliah tersebut
     if (caller.role === "dosen") {
       const { data: course } = await supabase
         .from("courses")
@@ -62,6 +62,7 @@ export async function POST(request: Request) {
     const results: {
       nim: string;
       nama: string;
+      prodi: string;
       email: string;
       defaultPassword: string;
       status: "created_and_enrolled" | "enrolled_existing" | "failed";
@@ -71,11 +72,13 @@ export async function POST(request: Request) {
     for (const row of students) {
       const nama = String(row.nama || "").trim();
       const nim = String(row.nim || "").trim();
+      const prodi = String(row.prodi || "").trim() || "Sistem Informasi";
 
       if (!nama || !nim) {
         results.push({
           nim: nim || "-",
           nama: nama || "-",
+          prodi,
           email: "-",
           defaultPassword: "-",
           status: "failed",
@@ -85,27 +88,32 @@ export async function POST(request: Request) {
       }
 
       const cleanNim = nim.replace(/\s+/g, "");
-      const email = `${cleanNim.toLowerCase()}@mahasiswa.lms.ac.id`;
+      const generatedEmail = `${cleanNim.toLowerCase()}@mahasiswa.lms.ac.id`;
       const defaultPassword = `Mhs${cleanNim}`;
 
-      // Cek apakah mahasiswa dengan NIM atau email tersebut sudah ada
+      // Cek apakah mahasiswa SUDAH ADA di database (berdasarkan NIM atau email, case-insensitive)
+      // Jika sudah ada -> langsung pakai data database yang ada & enroll ke matkul (TIDAK buat data baru)
       const { data: existingProfile } = await admin
         .from("profiles")
-        .select("id, email")
-        .or(`nim.eq.${cleanNim},email.eq.${email}`)
+        .select("id, email, full_name, nim, prodi")
+        .or(`nim.ilike.${cleanNim},email.ilike.${generatedEmail}`)
         .maybeSingle();
 
       let studentId = existingProfile?.id;
+      let usedEmail = existingProfile?.email || generatedEmail;
+      let usedNama = existingProfile?.full_name || nama;
+      let usedProdi = existingProfile?.prodi || prodi;
       let status: "created_and_enrolled" | "enrolled_existing" = "enrolled_existing";
 
       if (!studentId) {
         const { data: created, error: createErr } = await admin.auth.admin.createUser({
-          email,
+          email: generatedEmail,
           password: defaultPassword,
           email_confirm: true,
           user_metadata: {
             full_name: nama,
             nim: cleanNim,
+            prodi,
             role: "mahasiswa",
           },
         });
@@ -114,7 +122,8 @@ export async function POST(request: Request) {
           results.push({
             nim: cleanNim,
             nama,
-            email,
+            prodi,
+            email: generatedEmail,
             defaultPassword,
             status: "failed",
             error: createErr?.message || "Gagal membuat akun",
@@ -123,18 +132,23 @@ export async function POST(request: Request) {
         }
 
         studentId = created.user.id;
+        usedEmail = generatedEmail;
+        usedNama = nama;
+        usedProdi = prodi;
         status = "created_and_enrolled";
 
         await admin.from("profiles").upsert({
           id: studentId,
-          email,
+          email: generatedEmail,
           full_name: nama,
           nim: cleanNim,
+          prodi,
           role: "mahasiswa",
+          is_active: true,
         });
       }
 
-      // Enroll ke matakuliah
+      // Enroll mahasiswa (lama maupun baru) ke matakuliah
       const { error: enrollErr } = await admin.from("enrollments").upsert(
         {
           course_id: courseId,
@@ -146,8 +160,9 @@ export async function POST(request: Request) {
       if (enrollErr) {
         results.push({
           nim: cleanNim,
-          nama,
-          email,
+          nama: usedNama,
+          prodi: usedProdi,
+          email: usedEmail,
           defaultPassword,
           status: "failed",
           error: enrollErr.message,
@@ -155,17 +170,21 @@ export async function POST(request: Request) {
       } else {
         results.push({
           nim: cleanNim,
-          nama,
-          email,
+          nama: usedNama,
+          prodi: usedProdi,
+          email: usedEmail,
           defaultPassword,
           status,
         });
       }
     }
 
-    const successCount = results.filter((r) => r.status !== "failed").length;
+    const existingCount = results.filter((r) => r.status === "enrolled_existing").length;
+    const createdCount = results.filter((r) => r.status === "created_and_enrolled").length;
+    const successCount = existingCount + createdCount;
+
     return NextResponse.json({
-      message: `${successCount} dari ${results.length} mahasiswa berhasil diproses.`,
+      message: `${successCount} dari ${results.length} mahasiswa berhasil didaftarkan (${createdCount} akun baru, ${existingCount} menggunakan data database yang sudah ada).`,
       results,
     });
   } catch (err) {

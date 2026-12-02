@@ -10,6 +10,7 @@ import type {
   Question,
   QuizAnswer,
   QuizAttempt,
+  QuizExtraAttempt,
 } from "@/types/database";
 import {
   ArrowLeft,
@@ -22,13 +23,18 @@ import {
   Save,
   ShieldCheck,
   Clock,
+  RotateCcw,
+  Check,
+  Loader2,
 } from "lucide-react";
 
 interface Props {
   courseId: string;
   courseName: string;
+  currentUserId: string;
   assessment: Assessment;
   initialAttempts: QuizAttempt[];
+  initialExtraAttempts: QuizExtraAttempt[];
   questions: Question[];
   initialAnswers: QuizAnswer[];
   initialSubmissions: AssignmentSubmission[];
@@ -37,35 +43,170 @@ interface Props {
 export default function AssessmentResultsClient({
   courseId,
   courseName,
+  currentUserId,
   assessment,
   initialAttempts,
+  initialExtraAttempts,
   questions,
   initialAnswers,
   initialSubmissions,
 }: Props) {
   const router = useRouter();
   const [attempts, setAttempts] = useState<QuizAttempt[]>(initialAttempts);
+  const [extraAttempts, setExtraAttempts] =
+    useState<QuizExtraAttempt[]>(initialExtraAttempts);
   const [answers, setAnswers] = useState<QuizAnswer[]>(initialAnswers);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showTestAttempts, setShowTestAttempts] = useState<boolean>(true);
   const [essayScores, setEssayScores] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
+  // State Kesempatan Quiz Global
+  const [maxAttempts, setMaxAttempts] = useState<string>(
+    String(assessment.max_attempts || 1)
+  );
+  const [savingMaxAttempts, setSavingMaxAttempts] = useState(false);
+  const [grantingStudentId, setGrantingStudentId] = useState<string | null>(null);
+
+  // State Input Pengurangan Nilai (Penalti) per Attempt sebelum Approve
+  const [penaltyInputs, setPenaltyInputs] = useState<Record<string, string>>(() => {
+    const init: Record<string, string> = {};
+    initialAttempts.forEach((a) => {
+      const awaySecs = computeAwaySeconds(a);
+      const defaultPen = a.penalty_approved
+        ? Number(a.penalty_points || 0)
+        : awaySecs * 5;
+      init[a.id] = String(defaultPen);
+    });
+    return init;
+  });
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+
   // State Penugasan
   const [submissions, setSubmissions] =
     useState<AssignmentSubmission[]>(initialSubmissions);
-  const [subGrades, setSubGrades] = useState<Record<string, { grade: string; feedback: string }>>(
-    () => {
-      const init: Record<string, { grade: string; feedback: string }> = {};
-      initialSubmissions.forEach((s) => {
-        init[s.id] = {
-          grade: s.grade !== null ? String(s.grade) : "",
-          feedback: s.feedback || "",
-        };
-      });
-      return init;
+  const [subGrades, setSubGrades] = useState<
+    Record<string, { grade: string; feedback: string }>
+  >(() => {
+    const init: Record<string, { grade: string; feedback: string }> = {};
+    initialSubmissions.forEach((s) => {
+      init[s.id] = {
+        grade: s.grade !== null ? String(s.grade) : "",
+        feedback: s.feedback || "",
+      };
+    });
+    return init;
+  });
+
+  function computeAwaySeconds(a: QuizAttempt): number {
+    if (a.total_away_seconds && a.total_away_seconds > 0) {
+      return a.total_away_seconds;
     }
-  );
+    if (Array.isArray(a.activity_logs)) {
+      return a.activity_logs.reduce((sum, l) => sum + (Number(l.away_seconds) || 0), 0);
+    }
+    return 0;
+  }
+
+  // Simpan Maksimal Kesempatan Quiz Global
+  async function handleSaveMaxAttempts() {
+    const val = Math.max(1, Number(maxAttempts) || 1);
+    setSavingMaxAttempts(true);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ max_attempts: val })
+      .eq("id", assessment.id);
+    setSavingMaxAttempts(false);
+    if (error) {
+      alert("Gagal menyimpan maksimal kesempatan: " + error.message);
+      return;
+    }
+    setMaxAttempts(String(val));
+    alert(`Maksimal kesempatan pengerjaan diubah menjadi ${val} kali untuk semua mahasiswa.`);
+    router.refresh();
+  }
+
+  // Tambah +1 Kesempatan Khusus untuk 1 Mahasiswa
+  async function handleGrantExtraAttempt(studentId: string, studentName: string) {
+    setGrantingStudentId(studentId);
+    const supabase = createClient();
+    const existing = extraAttempts.find((e) => e.student_id === studentId);
+    const nextExtra = (existing?.extra_attempts || 0) + 1;
+
+    const { data, error } = await supabase
+      .from("quiz_extra_attempts")
+      .upsert(
+        {
+          assessment_id: assessment.id,
+          student_id: studentId,
+          extra_attempts: nextExtra,
+          granted_by: currentUserId,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "assessment_id,student_id" }
+      )
+      .select()
+      .single();
+
+    setGrantingStudentId(null);
+    if (error) {
+      alert("Gagal menambahkan kesempatan: " + error.message);
+      return;
+    }
+
+    setExtraAttempts((prev) => {
+      const others = prev.filter((e) => e.student_id !== studentId);
+      return [...others, data as QuizExtraAttempt];
+    });
+    alert(`Berhasil menambahkan +1 kesempatan mengerjakan Quiz untuk ${studentName}!`);
+    router.refresh();
+  }
+
+  // Approve Pengurangan Nilai (Penalti Pindah Tab / Input Manual Dosen)
+  async function handleApprovePenalty(attempt: QuizAttempt) {
+    const rawVal = penaltyInputs[attempt.id];
+    const penaltyVal = Math.max(0, Number(rawVal) || 0);
+    const baseScore = Number(attempt.auto_score) + Number(attempt.manual_score);
+    const newTotalScore = Math.max(0, baseScore - penaltyVal);
+
+    setApprovingId(attempt.id);
+    const supabase = createClient();
+
+    const { error } = await supabase
+      .from("quiz_attempts")
+      .update({
+        penalty_points: penaltyVal,
+        penalty_approved: true,
+        penalty_approved_at: new Date().toISOString(),
+        total_score: newTotalScore,
+      })
+      .eq("id", attempt.id);
+
+    setApprovingId(null);
+    if (error) {
+      alert("Gagal menyetujui pengurangan nilai: " + error.message);
+      return;
+    }
+
+    setAttempts((prev) =>
+      prev.map((a) =>
+        a.id === attempt.id
+          ? {
+              ...a,
+              penalty_points: penaltyVal,
+              penalty_approved: true,
+              penalty_approved_at: new Date().toISOString(),
+              total_score: newTotalScore,
+            }
+          : a
+      )
+    );
+    alert(
+      `Pengurangan nilai sebesar -${penaltyVal} poin telah di-approve! Skor akhir: ${newTotalScore}.`
+    );
+    router.refresh();
+  }
 
   async function handleSaveEssayGrades(attempt: QuizAttempt) {
     setSavingId(attempt.id);
@@ -90,7 +231,11 @@ export default function AssessmentResultsClient({
         .eq("id", ans.id);
     }
 
-    const totalScore = Number(attempt.auto_score) + manualScore;
+    const appliedPenalty = attempt.penalty_approved ? Number(attempt.penalty_points || 0) : 0;
+    const totalScore = Math.max(
+      0,
+      Number(attempt.auto_score) + manualScore - appliedPenalty
+    );
 
     const { error } = await supabase
       .from("quiz_attempts")
@@ -171,23 +316,51 @@ export default function AssessmentResultsClient({
         </Link>
         <h1 className="text-2xl font-bold text-slate-900">
           {assessment.type === "quiz"
-            ? `Histori Pengerjaan & Deteksi Aktivitas: ${assessment.title}`
+            ? `Histori Pengerjaan, Penalti & Kesempatan: ${assessment.title}`
             : `Pengumpulan Penugasan: ${assessment.title}`}
         </h1>
         <p className="text-sm text-slate-500">
           {assessment.type === "quiz"
-            ? "Pantau nilai Pilihan Ganda otomatis, koreksi Essay, dan lihat riwayat perpindahan tab mahasiswa."
+            ? "Kelola kesempatan pengerjaan Quiz, koreksi Essay, serta tinjau & approve pengurangan nilai (5 poin/detik meninggalkan tab)."
             : "Unduh file penugasan mahasiswa serta berikan nilai dan catatan evaluasi."}
         </p>
       </div>
 
-      {/* MODE QUIZ: HISTORI PENGERJAAN & ANTI-CHEAT */}
+      {/* MODE QUIZ: HISTORI PENGERJAAN, KESEMPATAN & APPROVAL PENALTI */}
       {assessment.type === "quiz" ? (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-slate-700">
-              Total Percobaan: <span className="font-bold">{visibleAttempts.length}</span>
-            </p>
+          {/* Panel Pengaturan Kesempatan Pengerjaan Quiz */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-indigo-600" />
+                <span className="text-sm font-semibold text-slate-800">
+                  Maksimal Kesempatan Quiz (Global):
+                </span>
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={maxAttempts}
+                onChange={(e) => setMaxAttempts(e.target.value)}
+                className="w-20 px-3 py-1.5 rounded-xl border border-slate-300 text-sm"
+              />
+              <button
+                type="button"
+                onClick={handleSaveMaxAttempts}
+                disabled={savingMaxAttempts}
+                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {savingMaxAttempts ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                Simpan
+              </button>
+            </div>
+
             <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
@@ -209,6 +382,10 @@ export default function AssessmentResultsClient({
                 const st = Array.isArray(at.student) ? at.student[0] : at.student;
                 const isExpanded = expandedId === at.id;
                 const attemptAnswers = answers.filter((a) => a.attempt_id === at.id);
+                const awaySeconds = computeAwaySeconds(at);
+                const suggestedPenalty = awaySeconds * 5;
+                const extraRec = extraAttempts.find((e) => e.student_id === at.student_id);
+                const extraCount = extraRec?.extra_attempts || 0;
 
                 return (
                   <div
@@ -226,20 +403,21 @@ export default function AssessmentResultsClient({
                               {st.nim}
                             </span>
                           )}
+                          {st?.prodi && (
+                            <span className="text-[11px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full font-medium">
+                              {st.prodi}
+                            </span>
+                          )}
                           {at.is_test_attempt && (
                             <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold">
                               Testing Dosen
                             </span>
                           )}
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                              at.status === "submitted"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : "bg-blue-50 text-blue-700"
-                            }`}
-                          >
-                            {at.status === "submitted" ? "Selesai" : "Sedang Mengerjakan"}
-                          </span>
+                          {extraCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[11px] font-semibold">
+                              +{extraCount} Kesempatan Tambahan
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-slate-500 flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5" />
@@ -258,24 +436,29 @@ export default function AssessmentResultsClient({
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3">
-                        {/* Badge Deteksi Pindah Halaman */}
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {/* Badge Deteksi Pindah Halaman & Detik */}
                         <div
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
-                            at.tab_switch_count > 0
-                              ? "bg-red-50 border-red-200 text-red-700"
+                            at.tab_switch_count > 0 || awaySeconds > 0
+                              ? at.penalty_approved
+                                ? "bg-amber-50 border-amber-200 text-amber-800"
+                                : "bg-red-50 border-red-200 text-red-700"
                               : "bg-emerald-50 border-emerald-200 text-emerald-700"
                           }`}
                         >
-                          {at.tab_switch_count > 0 ? (
+                          {at.tab_switch_count > 0 || awaySeconds > 0 ? (
                             <>
                               <AlertTriangle className="w-4 h-4" />
-                              Meninggalkan Halaman: {at.tab_switch_count}x
+                              {at.tab_switch_count}x ({awaySeconds} dtk)
+                              {at.penalty_approved
+                                ? ` · Penalti -${at.penalty_points}`
+                                : ` · Saran -${suggestedPenalty}`}
                             </>
                           ) : (
                             <>
                               <ShieldCheck className="w-4 h-4" />
-                              Aman (0x pindah tab)
+                              Aman (0 dtk)
                             </>
                           )}
                         </div>
@@ -285,11 +468,30 @@ export default function AssessmentResultsClient({
                           Skor: {at.total_score} / {at.max_score}
                         </div>
 
+                        {/* Tombol +1 Kesempatan Khusus Mahasiswa */}
+                        {!at.is_test_attempt && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleGrantExtraAttempt(
+                                at.student_id,
+                                st?.full_name || "Mahasiswa"
+                              )
+                            }
+                            disabled={grantingStudentId === at.student_id}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold cursor-pointer"
+                            title="Berikan +1 kesempatan mengerjakan ulang Quiz ini"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            +1 Kesempatan
+                          </button>
+                        )}
+
                         <button
                           onClick={() => setExpandedId(isExpanded ? null : at.id)}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
                         >
-                          Detail &amp; Koreksi
+                          Detail &amp; Approval
                           {isExpanded ? (
                             <ChevronUp className="w-4 h-4" />
                           ) : (
@@ -299,9 +501,95 @@ export default function AssessmentResultsClient({
                       </div>
                     </div>
 
-                    {/* Panel Detail: Log Anti-Cheat & Jawaban */}
+                    {/* Panel Detail: Approval Penalti, Log Anti-Cheat & Jawaban */}
                     {isExpanded && (
                       <div className="border-t border-slate-200 bg-slate-50/70 p-5 space-y-6">
+                        {/* PANEL PENGURANGAN NILAI & APPROVAL DOSEN */}
+                        <div className="bg-white rounded-xl border border-amber-200 p-4 space-y-3">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                                <AlertTriangle className="w-4 h-4 text-amber-600" />
+                                Pengurangan Nilai Meninggalkan Tab (5 Poin / Detik)
+                              </h4>
+                              <p className="text-xs text-slate-600 mt-0.5">
+                                Total meninggalkan tab:{" "}
+                                <strong>{awaySeconds} detik</strong> → Pengurangan otomatis:{" "}
+                                <strong className="text-red-700">
+                                  -{suggestedPenalty} poin
+                                </strong>
+                                . Anda dapat mengubah nominal pengurangan sebelum klik Approve.
+                              </p>
+                            </div>
+                            {at.penalty_approved ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold shrink-0">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Sudah Di-approve (-{at.penalty_points} poin)
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold shrink-0">
+                                Menunggu Approval Dosen
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-end gap-3 pt-1">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                Pengurangan Nilai (Poin)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={
+                                  penaltyInputs[at.id] ?? String(suggestedPenalty)
+                                }
+                                onChange={(e) =>
+                                  setPenaltyInputs((prev) => ({
+                                    ...prev,
+                                    [at.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-32 px-3 py-1.5 rounded-xl border border-slate-300 text-sm font-mono"
+                              />
+                            </div>
+
+                            <div className="text-xs text-slate-600 pb-2">
+                              Simulasi Skor Akhir:{" "}
+                              <strong className="text-indigo-700">
+                                {Math.max(
+                                  0,
+                                  Number(at.auto_score) +
+                                    Number(at.manual_score) -
+                                    Math.max(
+                                      0,
+                                      Number(
+                                        penaltyInputs[at.id] ?? suggestedPenalty
+                                      ) || 0
+                                    )
+                                )}
+                              </strong>{" "}
+                              / {at.max_score}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleApprovePenalty(at)}
+                              disabled={approvingId === at.id}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {approvingId === at.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
+                              {at.penalty_approved
+                                ? "Perbarui & Approve Ulang"
+                                : "Approve Pengurangan Nilai"}
+                            </button>
+                          </div>
+                        </div>
+
                         {/* Log Aktivitas Meninggalkan Halaman */}
                         <div className="space-y-2">
                           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
@@ -319,7 +607,9 @@ export default function AssessmentResultsClient({
                                   <div
                                     key={i}
                                     className={`px-4 py-2.5 text-xs flex items-center justify-between gap-4 ${
-                                      isViolation ? "bg-red-50/70 text-red-800" : "text-slate-700"
+                                      isViolation
+                                        ? "bg-red-50/70 text-red-800"
+                                        : "text-slate-700"
                                     }`}
                                   >
                                     <div>
@@ -353,7 +643,8 @@ export default function AssessmentResultsClient({
                         {/* Jawaban Mahasiswa & Penilaian Essay */}
                         <div className="space-y-3">
                           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                            Detail Jawaban (PG Otomatis: {at.auto_score} | Essay: {at.manual_score})
+                            Detail Jawaban (PG: {at.auto_score} | Essay: {at.manual_score} | Penalti Approved:{" "}
+                            {at.penalty_approved ? `-${at.penalty_points}` : "0"})
                           </h4>
                           {questions.map((q, idx) => {
                             const ans = attemptAnswers.find((a) => a.question_id === q.id);

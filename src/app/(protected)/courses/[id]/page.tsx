@@ -10,6 +10,7 @@ import type {
   Material,
   Profile,
   QuizAttempt,
+  QuizExtraAttempt,
 } from "@/types/database";
 
 export default async function CourseDetailPage({
@@ -80,26 +81,35 @@ export default async function CourseDetailPage({
   const assessmentIds = (assessments || []).map((a) => a.id);
   let myAttempts: QuizAttempt[] = [];
   let mySubmissions: AssignmentSubmission[] = [];
+  let myExtraAttempts: QuizExtraAttempt[] = [];
   let courseAttempts: QuizAttempt[] = [];
   let courseSubmissions: AssignmentSubmission[] = [];
 
   if (assessmentIds.length > 0) {
     if (profile.role === "mahasiswa") {
-      const [{ data: attemptsData }, { data: submissionsData }] = await Promise.all([
-        supabase
-          .from("quiz_attempts")
-          .select("*")
-          .in("assessment_id", assessmentIds)
-          .eq("student_id", profile.id)
-          .eq("is_test_attempt", false),
-        supabase
-          .from("assignment_submissions")
-          .select("*")
-          .in("assessment_id", assessmentIds)
-          .eq("student_id", profile.id),
-      ]);
+      const [{ data: attemptsData }, { data: submissionsData }, { data: extraData }] =
+        await Promise.all([
+          supabase
+            .from("quiz_attempts")
+            .select("*")
+            .in("assessment_id", assessmentIds)
+            .eq("student_id", profile.id)
+            .eq("is_test_attempt", false)
+            .order("started_at", { ascending: false }),
+          supabase
+            .from("assignment_submissions")
+            .select("*")
+            .in("assessment_id", assessmentIds)
+            .eq("student_id", profile.id),
+          supabase
+            .from("quiz_extra_attempts")
+            .select("*")
+            .in("assessment_id", assessmentIds)
+            .eq("student_id", profile.id),
+        ]);
       myAttempts = (attemptsData as QuizAttempt[]) || [];
       mySubmissions = (submissionsData as AssignmentSubmission[]) || [];
+      myExtraAttempts = (extraData as QuizExtraAttempt[]) || [];
     } else if (canManage) {
       const [{ data: allAttempts }, { data: allSubmissions }] = await Promise.all([
         supabase
@@ -129,6 +139,7 @@ export default async function CourseDetailPage({
       initialEnrollments={(enrollments as Enrollment[]) || []}
       myAttempts={myAttempts}
       mySubmissions={mySubmissions}
+      myExtraAttempts={myExtraAttempts}
       courseAttempts={courseAttempts}
       courseSubmissions={courseSubmissions}
       allStudents={(allStudents as Profile[]) || []}

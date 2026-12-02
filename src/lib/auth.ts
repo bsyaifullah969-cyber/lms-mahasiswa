@@ -16,7 +16,13 @@ export async function getCurrentProfile(): Promise<Profile | null> {
     .eq("id", user.id)
     .single();
 
-  return profile as Profile | null;
+  if (!profile) return null;
+  if (profile.is_active === false) {
+    await supabase.auth.signOut();
+    return null;
+  }
+
+  return profile as Profile;
 }
 
 export async function requireProfile(allowedRoles?: UserRole[]): Promise<Profile> {

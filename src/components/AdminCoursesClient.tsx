@@ -41,6 +41,7 @@ export default function AdminCoursesClient({
 
   // State Bulk Enroll Mahasiswa (Database) ke Beberapa Matakuliah
   const [studentSearch, setStudentSearch] = useState("");
+  const [prodiFilter, setProdiFilter] = useState("all");
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [enrollLoading, setEnrollLoading] = useState(false);
@@ -48,6 +49,14 @@ export default function AdminCoursesClient({
     type: "success" | "error";
     text: string;
   } | null>(null);
+
+  const uniqueProdi = Array.from(
+    new Set(
+      studentsList
+        .map((s) => s.prodi)
+        .filter((p): p is string => !!p && p.trim().length > 0)
+    )
+  ).sort();
 
   async function handleCreateCourse(e: React.FormEvent) {
     e.preventDefault();
@@ -97,13 +106,14 @@ export default function AdminCoursesClient({
 
   // --- HANDLERS BULK ENROLL ---
   const filteredStudents = studentsList.filter((s) => {
+    const matchProdi = prodiFilter === "all" || (s.prodi || "") === prodiFilter;
     const q = studentSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
+    const matchSearch =
+      !q ||
       s.full_name.toLowerCase().includes(q) ||
       (s.nim && s.nim.toLowerCase().includes(q)) ||
-      s.email.toLowerCase().includes(q)
-    );
+      s.email.toLowerCase().includes(q);
+    return matchProdi && matchSearch;
   });
 
   function toggleStudent(id: string) {
@@ -359,15 +369,29 @@ export default function AdminCoursesClient({
                   Pilih / Batal Semua
                 </button>
               </div>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={studentSearch}
-                  onChange={(e) => setStudentSearch(e.target.value)}
-                  placeholder="Cari nama atau NIM mahasiswa..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
-                />
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Cari nama atau NIM..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <select
+                  value={prodiFilter}
+                  onChange={(e) => setProdiFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                >
+                  <option value="all">Semua Prodi</option>
+                  {uniqueProdi.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
             <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
@@ -392,7 +416,14 @@ export default function AdminCoursesClient({
                         className="accent-indigo-600 rounded"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-slate-900 truncate">{s.full_name}</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold text-slate-900 truncate">{s.full_name}</p>
+                          {s.prodi && (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium shrink-0">
+                              {s.prodi}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-slate-500 font-mono text-[11px] truncate">
                           {s.nim ? `NIM: ${s.nim}` : s.email}
                         </p>

@@ -36,16 +36,26 @@ export default async function TakeQuizPage({
       redirect(`/courses/${courseId}`);
     }
 
-    const { data: existingSubmitted } = await supabase
-      .from("quiz_attempts")
-      .select("id")
-      .eq("assessment_id", assessmentId)
-      .eq("student_id", profile.id)
-      .eq("status", "submitted")
-      .eq("is_test_attempt", false)
-      .maybeSingle();
+    const [{ count: submittedCount }, { data: extraRec }] = await Promise.all([
+      supabase
+        .from("quiz_attempts")
+        .select("id", { count: "exact", head: true })
+        .eq("assessment_id", assessmentId)
+        .eq("student_id", profile.id)
+        .eq("status", "submitted")
+        .eq("is_test_attempt", false),
+      supabase
+        .from("quiz_extra_attempts")
+        .select("extra_attempts")
+        .eq("assessment_id", assessmentId)
+        .eq("student_id", profile.id)
+        .maybeSingle(),
+    ]);
 
-    if (existingSubmitted) {
+    const allowedAttempts =
+      (assessment.max_attempts || 1) + (extraRec?.extra_attempts || 0);
+
+    if ((submittedCount || 0) >= allowedAttempts) {
       redirect(`/courses/${courseId}`);
     }
   }

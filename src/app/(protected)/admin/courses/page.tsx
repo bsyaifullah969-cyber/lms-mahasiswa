@@ -20,7 +20,7 @@ export default async function AdminCoursesPage() {
         .order("full_name"),
       supabase
         .from("profiles")
-        .select("id, full_name, email, nim, role, created_at")
+        .select("id, full_name, email, nim, prodi, role, is_active, created_at")
         .eq("role", "mahasiswa")
         .order("nim", { ascending: true }),
     ]);

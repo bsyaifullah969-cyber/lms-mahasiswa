@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Menu,
   X,
+  KeyRound,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -51,6 +52,12 @@ export default function AppShell({ profile, children }: AppShellProps) {
       label: "Kelola Pengguna",
       icon: Users,
       roles: ["super_admin"],
+    },
+    {
+      href: "/settings",
+      label: "Ubah Password",
+      icon: KeyRound,
+      roles: ["super_admin", "dosen", "mahasiswa"],
     },
   ].filter((item) => item.roles.includes(profile.role));
 

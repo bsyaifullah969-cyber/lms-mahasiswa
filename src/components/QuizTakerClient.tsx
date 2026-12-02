@@ -48,6 +48,9 @@ export default function QuizTakerClient({
   const [tabSwitchCount, setTabSwitchCount] = useState<number>(
     existingAttempt?.tab_switch_count || 0
   );
+  const [totalAwaySeconds, setTotalAwaySeconds] = useState<number>(
+    existingAttempt?.total_away_seconds || 0
+  );
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>(
     existingAttempt?.activity_logs || []
   );
@@ -66,6 +69,7 @@ export default function QuizTakerClient({
   const leftAtRef = useRef<number | null>(null);
   const logsRef = useRef<ActivityLogEntry[]>(activityLogs);
   const switchCountRef = useRef<number>(tabSwitchCount);
+  const awaySecondsRef = useRef<number>(totalAwaySeconds);
   const attemptIdRef = useRef<string | null>(attemptId);
 
   useEffect(() => {
@@ -77,18 +81,23 @@ export default function QuizTakerClient({
   }, [tabSwitchCount]);
 
   useEffect(() => {
+    awaySecondsRef.current = totalAwaySeconds;
+  }, [totalAwaySeconds]);
+
+  useEffect(() => {
     attemptIdRef.current = attemptId;
   }, [attemptId]);
 
   // Sinkronisasi log aktivitas anti-cheat ke Supabase secara real-time
   const syncLogsToDb = useCallback(
-    async (newCount: number, newLogs: ActivityLogEntry[]) => {
+    async (newCount: number, newAwaySecs: number, newLogs: ActivityLogEntry[]) => {
       if (!attemptIdRef.current) return;
       const supabase = createClient();
       await supabase
         .from("quiz_attempts")
         .update({
           tab_switch_count: newCount,
+          total_away_seconds: newAwaySecs,
           activity_logs: newLogs,
         })
         .eq("id", attemptIdRef.current);
@@ -117,9 +126,9 @@ export default function QuizTakerClient({
       setTabSwitchCount(nextCount);
       setActivityLogs(nextLogs);
       setWarningBanner(
-        `Peringatan! Anda terdeteksi meninggalkan halaman soal (${nextCount}x). Aktivitas ini dicatat untuk dosen.`
+        `Peringatan! Anda terdeteksi meninggalkan halaman soal (${nextCount}x). Setiap detik di luar halaman akan mengurangi nilai sebesar 5 poin (setelah di-approve dosen).`
       );
-      syncLogsToDb(nextCount, nextLogs);
+      syncLogsToDb(nextCount, awaySecondsRef.current, nextLogs);
     }
 
     function recordReturn() {
@@ -127,16 +136,20 @@ export default function QuizTakerClient({
       const awaySeconds = Math.max(1, Math.round((Date.now() - leftAtRef.current) / 1000));
       leftAtRef.current = null;
 
+      const nextTotalAway = awaySecondsRef.current + awaySeconds;
+      awaySecondsRef.current = nextTotalAway;
+      setTotalAwaySeconds(nextTotalAway);
+
       const entry: ActivityLogEntry = {
         event: "tab_returned",
         timestamp: new Date().toISOString(),
         away_seconds: awaySeconds,
-        detail: `Kembali ke halaman soal setelah ${awaySeconds} detik`,
+        detail: `Kembali ke halaman soal setelah ${awaySeconds} detik (total: ${nextTotalAway} detik)`,
       };
       const nextLogs = [...logsRef.current, entry];
       logsRef.current = nextLogs;
       setActivityLogs(nextLogs);
-      syncLogsToDb(switchCountRef.current, nextLogs);
+      syncLogsToDb(switchCountRef.current, nextTotalAway, nextLogs);
     }
 
     function handleVisibilityChange() {
@@ -258,7 +271,7 @@ export default function QuizTakerClient({
       {
         event: "quiz_submitted",
         timestamp: new Date().toISOString(),
-        detail: `Selesai dikumpulkan. Total pindah halaman: ${switchCountRef.current}x`,
+        detail: `Selesai dikumpulkan. Total pindah halaman: ${switchCountRef.current}x (${awaySecondsRef.current} detik)`,
       },
     ];
 
@@ -271,6 +284,9 @@ export default function QuizTakerClient({
         total_score: autoScore,
         max_score: maxScore,
         tab_switch_count: switchCountRef.current,
+        total_away_seconds: awaySecondsRef.current,
+        penalty_points: awaySecondsRef.current * 5,
+        penalty_approved: false,
         activity_logs: finalLogs,
       })
       .eq("id", attemptIdRef.current);
@@ -369,10 +385,13 @@ export default function QuizTakerClient({
                 tabSwitchCount > 0 ? "text-red-900" : "text-emerald-900"
               }`}
             >
-              {tabSwitchCount}x
+              {tabSwitchCount}x{" "}
+              <span className="text-sm font-normal">({totalAwaySeconds} detik)</span>
             </p>
             <p className="text-xs text-slate-600 mt-1">
-              Tercatat otomatis pada histori pengerjaan dosen.
+              {totalAwaySeconds > 0
+                ? `Estimasi penalti: -${totalAwaySeconds * 5} poin (menunggu approval dosen).`
+                : "Tidak ada pelanggaran perpindahan halaman."}
             </p>
           </div>
         </div>
