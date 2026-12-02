@@ -36,6 +36,8 @@ import {
   ListChecks,
   Lock,
   BarChart3,
+  UserCheck,
+  Search,
 } from "lucide-react";
 
 interface Props {
@@ -49,6 +51,8 @@ interface Props {
   mySubmissions: AssignmentSubmission[];
   courseAttempts: QuizAttempt[];
   courseSubmissions: AssignmentSubmission[];
+  allStudents: Profile[];
+  managedCourses: Pick<Course, "id" | "code" | "name" | "semester">[];
 }
 
 interface ParsedStudent {
@@ -76,6 +80,8 @@ export default function CourseDetailClient({
   mySubmissions,
   courseAttempts,
   courseSubmissions,
+  allStudents,
+  managedCourses,
 }: Props) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<
@@ -106,6 +112,16 @@ export default function CourseDetailClient({
   const [importLoading, setImportLoading] = useState(false);
   const [importResults, setImportResults] = useState<ImportResult[] | null>(null);
   const [importMessage, setImportMessage] = useState<string | null>(null);
+
+  // State Tambah Mahasiswa dari Database ke 1 / Beberapa Matkul
+  const [dbStudentSearch, setDbStudentSearch] = useState("");
+  const [selectedDbStudents, setSelectedDbStudents] = useState<string[]>([]);
+  const [selectedTargetCourses, setSelectedTargetCourses] = useState<string[]>([course.id]);
+  const [dbEnrollLoading, setDbEnrollLoading] = useState(false);
+  const [dbEnrollMsg, setDbEnrollMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const dosenObj = Array.isArray(course.dosen) ? course.dosen[0] : course.dosen;
 
@@ -315,6 +331,89 @@ export default function CourseDetailClient({
       return;
     }
     setEnrollments((prev) => prev.filter((e) => e.id !== enrollmentId));
+  }
+
+  // --- HANDLERS TAMBAH MAHASISWA EXISTING DARI DATABASE ---
+  const enrolledStudentIds = new Set(enrollments.map((e) => e.student_id));
+  const filteredDbStudents = allStudents.filter((s) => {
+    const q = dbStudentSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.full_name.toLowerCase().includes(q) ||
+      (s.nim && s.nim.toLowerCase().includes(q)) ||
+      s.email.toLowerCase().includes(q)
+    );
+  });
+
+  function toggleDbStudent(id: string) {
+    setSelectedDbStudents((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleTargetCourse(id: string) {
+    setSelectedTargetCourses((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleAllFilteredDbStudents() {
+    const ids = filteredDbStudents.map((s) => s.id);
+    const allSelected = ids.length > 0 && ids.every((id) => selectedDbStudents.includes(id));
+    if (allSelected) {
+      setSelectedDbStudents((prev) => prev.filter((id) => !ids.includes(id)));
+    } else {
+      setSelectedDbStudents((prev) => Array.from(new Set([...prev, ...ids])));
+    }
+  }
+
+  async function handleEnrollExistingStudents() {
+    if (selectedDbStudents.length === 0 || selectedTargetCourses.length === 0) {
+      setDbEnrollMsg({
+        type: "error",
+        text: "Pilih minimal 1 mahasiswa dan 1 matakuliah tujuan.",
+      });
+      return;
+    }
+
+    setDbEnrollLoading(true);
+    setDbEnrollMsg(null);
+    const supabase = createClient();
+
+    const rows: { course_id: string; student_id: string }[] = [];
+    for (const course_id of selectedTargetCourses) {
+      for (const student_id of selectedDbStudents) {
+        rows.push({ course_id, student_id });
+      }
+    }
+
+    const { error } = await supabase
+      .from("enrollments")
+      .upsert(rows, { onConflict: "course_id,student_id" });
+
+    if (error) {
+      setDbEnrollLoading(false);
+      setDbEnrollMsg({ type: "error", text: "Gagal mendaftarkan: " + error.message });
+      return;
+    }
+
+    // Refresh daftar mahasiswa pada matakuliah aktif jika matkul ini termasuk tujuan
+    if (selectedTargetCourses.includes(course.id)) {
+      const { data: updated } = await supabase
+        .from("enrollments")
+        .select("*, student:profiles!enrollments_student_id_fkey(*)")
+        .eq("course_id", course.id)
+        .order("enrolled_at", { ascending: false });
+      if (updated) setEnrollments(updated as Enrollment[]);
+    }
+
+    setDbEnrollLoading(false);
+    setDbEnrollMsg({
+      type: "success",
+      text: `Berhasil mendaftarkan ${selectedDbStudents.length} mahasiswa ke ${selectedTargetCourses.length} matakuliah!`,
+    });
+    setSelectedDbStudents([]);
+    router.refresh();
   }
 
   // --- REKAP & EXPORT NILAI KE EXCEL ---
@@ -872,6 +971,185 @@ export default function CourseDetailClient({
       {/* TAB 3: MAHASISWA & IMPORT EXCEL */}
       {activeTab === "students" && canManage && (
         <div className="space-y-6">
+          {/* PANEL TAMBAHKAN MAHASISWA YANG SUDAH ADA DI DATABASE */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-semibold text-slate-900 flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-indigo-600" />
+                  Tambahkan Mahasiswa yang Sudah Ada di Database
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pilih mahasiswa yang sudah terdaftar di sistem untuk langsung dimasukkan ke matakuliah ini atau ke beberapa matakuliah sekaligus.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleEnrollExistingStudents}
+                disabled={
+                  dbEnrollLoading ||
+                  selectedDbStudents.length === 0 ||
+                  selectedTargetCourses.length === 0
+                }
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                {dbEnrollLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <UserCheck className="w-4 h-4" />
+                )}
+                Daftarkan ({selectedDbStudents.length} Mhs → {selectedTargetCourses.length} Matkul)
+              </button>
+            </div>
+
+            {dbEnrollMsg && (
+              <div
+                className={`p-3 rounded-xl text-xs font-medium flex items-center gap-2 ${
+                  dbEnrollMsg.type === "success"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : "bg-red-50 text-red-700 border border-red-200"
+                }`}
+              >
+                {dbEnrollMsg.type === "success" ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                {dbEnrollMsg.text}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Pilih Mahasiswa dari Database */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="p-3 bg-slate-50 border-b border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700 uppercase">
+                      1. Pilih Mahasiswa ({selectedDbStudents.length}/{allStudents.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={toggleAllFilteredDbStudents}
+                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                    >
+                      Pilih / Batal Semua
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={dbStudentSearch}
+                      onChange={(e) => setDbStudentSearch(e.target.value)}
+                      placeholder="Cari nama atau NIM..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                  </div>
+                </div>
+                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                  {filteredDbStudents.length === 0 ? (
+                    <p className="p-4 text-xs text-slate-500 text-center">
+                      Belum ada mahasiswa di database yang cocok.
+                    </p>
+                  ) : (
+                    filteredDbStudents.map((s) => {
+                      const checked = selectedDbStudents.includes(s.id);
+                      const alreadyInThisCourse = enrolledStudentIds.has(s.id);
+                      return (
+                        <label
+                          key={s.id}
+                          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs cursor-pointer hover:bg-slate-50 ${
+                            checked ? "bg-indigo-50/60" : ""
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleDbStudent(s.id)}
+                              className="accent-indigo-600"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {s.full_name}
+                              </p>
+                              <p className="text-slate-500 font-mono text-[11px] truncate">
+                                {s.nim || s.email}
+                              </p>
+                            </div>
+                          </div>
+                          {alreadyInThisCourse && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold shrink-0">
+                              Di matkul ini
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Pilih Matakuliah Tujuan (Bisa Lebih dari 1) */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="p-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 uppercase">
+                    2. Matakuliah Tujuan ({selectedTargetCourses.length}/{managedCourses.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedTargetCourses(
+                        selectedTargetCourses.length === managedCourses.length
+                          ? [course.id]
+                          : managedCourses.map((c) => c.id)
+                      )
+                    }
+                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer"
+                  >
+                    Pilih Semua Matkul
+                  </button>
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                  {managedCourses.map((mc) => {
+                    const checked = selectedTargetCourses.includes(mc.id);
+                    return (
+                      <label
+                        key={mc.id}
+                        className={`flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs cursor-pointer hover:bg-slate-50 ${
+                          checked ? "bg-emerald-50/60" : ""
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleTargetCourse(mc.id)}
+                            className="accent-emerald-600"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 truncate">
+                              <span className="font-mono text-indigo-700 mr-1.5">
+                                {mc.code}
+                              </span>
+                              {mc.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500">{mc.semester || "-"}</p>
+                          </div>
+                        </div>
+                        {mc.id === course.id && (
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-semibold shrink-0">
+                            Aktif
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>

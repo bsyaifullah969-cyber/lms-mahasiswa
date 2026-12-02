@@ -8,6 +8,7 @@ import type {
   Course,
   Enrollment,
   Material,
+  Profile,
   QuizAttempt,
 } from "@/types/database";
 
@@ -34,26 +35,47 @@ export default async function CourseDetailPage({
     profile.role === "super_admin" ||
     (profile.role === "dosen" && course.dosen_id === profile.id);
 
-  const [{ data: materials }, { data: assessments }, { data: enrollments }] =
-    await Promise.all([
-      supabase
-        .from("materials")
-        .select("*")
-        .eq("course_id", id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("assessments")
-        .select("*")
-        .eq("course_id", id)
-        .order("created_at", { ascending: true }),
-      canManage
-        ? supabase
-            .from("enrollments")
-            .select("*, student:profiles!enrollments_student_id_fkey(*)")
-            .eq("course_id", id)
-            .order("enrolled_at", { ascending: false })
-        : Promise.resolve({ data: [] }),
-    ]);
+  const [
+    { data: materials },
+    { data: assessments },
+    { data: enrollments },
+    { data: allStudents },
+    { data: managedCourses },
+  ] = await Promise.all([
+    supabase
+      .from("materials")
+      .select("*")
+      .eq("course_id", id)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("assessments")
+      .select("*")
+      .eq("course_id", id)
+      .order("created_at", { ascending: true }),
+    canManage
+      ? supabase
+          .from("enrollments")
+          .select("*, student:profiles!enrollments_student_id_fkey(*)")
+          .eq("course_id", id)
+          .order("enrolled_at", { ascending: false })
+      : Promise.resolve({ data: [] }),
+    canManage
+      ? supabase
+          .from("profiles")
+          .select("*")
+          .eq("role", "mahasiswa")
+          .order("nim", { ascending: true })
+      : Promise.resolve({ data: [] }),
+    canManage
+      ? profile.role === "super_admin"
+        ? supabase.from("courses").select("id, code, name, semester").order("code")
+        : supabase
+            .from("courses")
+            .select("id, code, name, semester")
+            .eq("dosen_id", profile.id)
+            .order("code")
+      : Promise.resolve({ data: [] }),
+  ]);
 
   const assessmentIds = (assessments || []).map((a) => a.id);
   let myAttempts: QuizAttempt[] = [];
@@ -109,6 +131,10 @@ export default async function CourseDetailPage({
       mySubmissions={mySubmissions}
       courseAttempts={courseAttempts}
       courseSubmissions={courseSubmissions}
+      allStudents={(allStudents as Profile[]) || []}
+      managedCourses={
+        (managedCourses as Pick<Course, "id" | "code" | "name" | "semester">[]) || []
+      }
     />
   );
 }
