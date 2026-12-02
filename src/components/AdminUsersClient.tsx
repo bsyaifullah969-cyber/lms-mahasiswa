@@ -37,17 +37,19 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
   const [password, setPassword] = useState("");
   const [nim, setNim] = useState("");
   const [prodi, setProdi] = useState("Sistem Informasi");
+  const [kelas, setKelas] = useState("Kelas A");
   const [role, setRole] = useState<UserRole>("dosen");
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
 
-  // State Edit User (Super Admin mengelola semua akun: password, aktif/nonaktif, prodi, dll.)
+  // State Edit User (Super Admin mengelola semua akun: password, aktif/nonaktif, prodi, kelas, dll.)
   const [editingUser, setEditingUser] = useState<Profile | null>(null);
   const [editName, setEditName] = useState("");
   const [editNim, setEditNim] = useState("");
   const [editProdi, setEditProdi] = useState("");
+  const [editKelas, setEditKelas] = useState("");
   const [editRole, setEditRole] = useState<UserRole>("mahasiswa");
   const [editActive, setEditActive] = useState(true);
   const [editPassword, setEditPassword] = useState("");
@@ -73,6 +75,7 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
           password,
           nim: role === "mahasiswa" ? nim : undefined,
           prodi: role !== "super_admin" ? prodi : undefined,
+          kelas: role === "mahasiswa" ? kelas : undefined,
           role,
         }),
       });
@@ -90,6 +93,7 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
               full_name: fullName.trim(),
               nim: role === "mahasiswa" ? nim.trim() || null : null,
               prodi: role !== "super_admin" ? prodi.trim() || null : null,
+              kelas: role === "mahasiswa" ? kelas.trim() || "Kelas A" : null,
               role,
               is_active: true,
               created_at: new Date().toISOString(),
@@ -115,6 +119,7 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
     setEditName(u.full_name);
     setEditNim(u.nim || "");
     setEditProdi(u.prodi || "");
+    setEditKelas(u.kelas || "");
     setEditRole(u.role);
     setEditActive(u.is_active !== false);
     setEditPassword("");
@@ -134,6 +139,7 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
           full_name: editName,
           nim: editRole === "mahasiswa" ? editNim || null : null,
           prodi: editRole !== "super_admin" ? editProdi || null : null,
+          kelas: editRole === "mahasiswa" ? editKelas || "Kelas A" : null,
           role: editRole,
           is_active: editActive,
           password: editPassword.trim() ? editPassword.trim() : undefined,
@@ -336,16 +342,28 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
           )}
 
           {role === "mahasiswa" && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">NIM</label>
-              <input
-                type="text"
-                value={nim}
-                onChange={(e) => setNim(e.target.value)}
-                placeholder="Contoh: 202401001"
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">NIM</label>
+                <input
+                  type="text"
+                  value={nim}
+                  onChange={(e) => setNim(e.target.value)}
+                  placeholder="Contoh: 202401001"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kelas</label>
+                <input
+                  type="text"
+                  value={kelas}
+                  onChange={(e) => setKelas(e.target.value)}
+                  placeholder="Contoh: Kelas A"
+                  className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </>
           )}
 
           <div className="flex items-end">
@@ -444,15 +462,27 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
               )}
 
               {editRole === "mahasiswa" && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">NIM</label>
-                  <input
-                    type="text"
-                    value={editNim}
-                    onChange={(e) => setEditNim(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">NIM</label>
+                    <input
+                      type="text"
+                      value={editNim}
+                      onChange={(e) => setEditNim(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Kelas</label>
+                    <input
+                      type="text"
+                      value={editKelas}
+                      onChange={(e) => setEditKelas(e.target.value)}
+                      placeholder="Kelas A"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                </>
               )}
 
               <div className="sm:col-span-2">
@@ -575,7 +605,10 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
                       {u.nim || "-"}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-700">
-                      {u.prodi || "-"}
+                      <p>{u.prodi || "-"}</p>
+                      {u.kelas && (
+                        <p className="text-[11px] font-semibold text-indigo-600">{u.kelas}</p>
+                      )}
                     </td>
                     <td className="px-4 py-3.5">
                       <span

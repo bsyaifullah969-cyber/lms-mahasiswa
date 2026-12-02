@@ -15,12 +15,15 @@ export default async function QuestionsManagerPage({
 
   const { data: course } = await supabase
     .from("courses")
-    .select("id, name, code, dosen_id")
+    .select("id, name, code, dosen_id, course_dosens(dosen_id)")
     .eq("id", courseId)
     .single();
 
   if (!course) notFound();
-  if (profile.role === "dosen" && course.dosen_id !== profile.id) {
+  const isCoDosen = Array.isArray(course.course_dosens)
+    ? course.course_dosens.some((cd: { dosen_id: string }) => cd.dosen_id === profile.id)
+    : false;
+  if (profile.role === "dosen" && course.dosen_id !== profile.id && !isCoDosen) {
     redirect(`/courses/${courseId}`);
   }
 

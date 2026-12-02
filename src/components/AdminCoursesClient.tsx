@@ -14,12 +14,36 @@ import {
   AlertCircle,
   UserCheck,
   Search,
+  Pencil,
+  Save,
+  X,
 } from "lucide-react";
 
 interface Props {
   initialCourses: Course[];
   dosenList: Pick<Profile, "id" | "full_name" | "email" | "role">[];
   studentsList: Profile[];
+}
+
+function getCourseDosenIds(c: Course): string[] {
+  const fromJoin = (c.course_dosens || []).map((cd) => cd.dosen_id);
+  if (fromJoin.length > 0) return Array.from(new Set(fromJoin));
+  return c.dosen_id ? [c.dosen_id] : [];
+}
+
+function getCourseDosenNames(c: Course): string {
+  const names: string[] = [];
+  if (Array.isArray(c.course_dosens) && c.course_dosens.length > 0) {
+    c.course_dosens.forEach((cd) => {
+      const d = Array.isArray(cd.dosen) ? cd.dosen[0] : cd.dosen;
+      if (d?.full_name) names.push(d.full_name);
+    });
+  }
+  if (names.length === 0) {
+    const primary = Array.isArray(c.dosen) ? c.dosen[0] : c.dosen;
+    if (primary?.full_name) names.push(primary.full_name);
+  }
+  return names.length > 0 ? names.join(", ") : "-";
 }
 
 export default function AdminCoursesClient({
@@ -29,19 +53,35 @@ export default function AdminCoursesClient({
 }: Props) {
   const router = useRouter();
   const [courses, setCourses] = useState<Course[]>(initialCourses);
+
+  // Form Buat Matakuliah Baru
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
+  const [kelas, setKelas] = useState("Kelas A");
   const [semester, setSemester] = useState("Ganjil 2026/2027");
-  const [dosenId, setDosenId] = useState(dosenList[0]?.id || "");
+  const [selectedDosenIds, setSelectedDosenIds] = useState<string[]>(
+    dosenList[0]?.id ? [dosenList[0].id] : []
+  );
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
 
+  // Modal Edit Matakuliah
+  const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+  const [editCode, setEditCode] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editKelas, setEditKelas] = useState("Kelas A");
+  const [editSemester, setEditSemester] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editDosenIds, setEditDosenIds] = useState<string[]>([]);
+  const [editSaving, setEditSaving] = useState(false);
+
   // State Bulk Enroll Mahasiswa (Database) ke Beberapa Matakuliah
   const [studentSearch, setStudentSearch] = useState("");
   const [prodiFilter, setProdiFilter] = useState("all");
+  const [kelasFilter, setKelasFilter] = useState("all");
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
   const [enrollLoading, setEnrollLoading] = useState(false);
@@ -58,36 +98,159 @@ export default function AdminCoursesClient({
     )
   ).sort();
 
+  const uniqueKelas = Array.from(
+    new Set(
+      studentsList
+        .map((s) => s.kelas)
+        .filter((k): k is string => !!k && k.trim().length > 0)
+    )
+  ).sort();
+
+  function toggleCreateDosen(id: string) {
+    setSelectedDosenIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleEditDosen(id: string) {
+    setEditDosenIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
   async function handleCreateCourse(e: React.FormEvent) {
     e.preventDefault();
+    if (selectedDosenIds.length === 0) {
+      setFeedback({ type: "error", text: "Pilih minimal 1 dosen pengampu." });
+      return;
+    }
+
     setLoading(true);
     setFeedback(null);
 
     const supabase = createClient();
-    const { data, error } = await supabase
+    const primaryDosenId = selectedDosenIds[0] || null;
+
+    const { data: created, error } = await supabase
       .from("courses")
       .insert({
         code: code.trim().toUpperCase(),
         name: name.trim(),
+        kelas: kelas.trim() || "Kelas A",
         semester: semester.trim(),
-        dosen_id: dosenId || null,
+        dosen_id: primaryDosenId,
         description: description.trim() || null,
       })
-      .select("*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email)")
+      .select("id")
       .single();
 
-    setLoading(false);
-
-    if (error) {
-      setFeedback({ type: "error", text: error.message });
+    if (error || !created) {
+      setLoading(false);
+      setFeedback({
+        type: "error",
+        text: error?.message.includes("unique")
+          ? "Kombinasi Kode Matakuliah dan Kelas tersebut sudah ada. Gunakan kelas yang berbeda."
+          : error?.message || "Gagal menambah matakuliah.",
+      });
       return;
     }
 
-    setCourses((prev) => [data as Course, ...prev]);
+    // Simpan semua dosen pengampu di course_dosens
+    const cdRows = selectedDosenIds.map((dosen_id) => ({
+      course_id: created.id,
+      dosen_id,
+    }));
+    await supabase
+      .from("course_dosens")
+      .upsert(cdRows, { onConflict: "course_id,dosen_id" });
+
+    // Fetch ulang dengan relasi dosen & course_dosens
+    const { data: fullCourse } = await supabase
+      .from("courses")
+      .select(
+        "*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email), course_dosens(dosen_id, dosen:profiles!course_dosens_dosen_id_fkey(id, full_name, email))"
+      )
+      .eq("id", created.id)
+      .single();
+
+    setLoading(false);
+    if (fullCourse) {
+      setCourses((prev) => [fullCourse as Course, ...prev]);
+    }
     setCode("");
     setName("");
     setDescription("");
     setFeedback({ type: "success", text: "Matakuliah berhasil ditambahkan!" });
+    router.refresh();
+  }
+
+  function openEditModal(c: Course) {
+    setEditingCourse(c);
+    setEditCode(c.code);
+    setEditName(c.name);
+    setEditKelas(c.kelas || "Kelas A");
+    setEditSemester(c.semester || "");
+    setEditDesc(c.description || "");
+    setEditDosenIds(getCourseDosenIds(c));
+  }
+
+  async function handleSaveEditCourse(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingCourse) return;
+    if (editDosenIds.length === 0) {
+      alert("Pilih minimal 1 dosen pengampu.");
+      return;
+    }
+
+    setEditSaving(true);
+    const supabase = createClient();
+
+    const { error } = await supabase
+      .from("courses")
+      .update({
+        code: editCode.trim().toUpperCase(),
+        name: editName.trim(),
+        kelas: editKelas.trim() || "Kelas A",
+        semester: editSemester.trim() || null,
+        description: editDesc.trim() || null,
+        dosen_id: editDosenIds[0] || null,
+      })
+      .eq("id", editingCourse.id);
+
+    if (error) {
+      setEditSaving(false);
+      alert(
+        error.message.includes("unique")
+          ? "Kombinasi Kode Matakuliah dan Kelas tersebut sudah digunakan."
+          : error.message
+      );
+      return;
+    }
+
+    // Sinkronkan course_dosens (hapus yang lama, masukkan yang baru)
+    await supabase.from("course_dosens").delete().eq("course_id", editingCourse.id);
+    const cdRows = editDosenIds.map((dosen_id) => ({
+      course_id: editingCourse.id,
+      dosen_id,
+    }));
+    await supabase.from("course_dosens").insert(cdRows);
+
+    const { data: refreshed } = await supabase
+      .from("courses")
+      .select(
+        "*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email), course_dosens(dosen_id, dosen:profiles!course_dosens_dosen_id_fkey(id, full_name, email))"
+      )
+      .eq("id", editingCourse.id)
+      .single();
+
+    setEditSaving(false);
+    if (refreshed) {
+      setCourses((prev) =>
+        prev.map((c) => (c.id === editingCourse.id ? (refreshed as Course) : c))
+      );
+    }
+    setEditingCourse(null);
+    setFeedback({ type: "success", text: `Matakuliah "${editName}" berhasil diperbarui.` });
     router.refresh();
   }
 
@@ -107,13 +270,14 @@ export default function AdminCoursesClient({
   // --- HANDLERS BULK ENROLL ---
   const filteredStudents = studentsList.filter((s) => {
     const matchProdi = prodiFilter === "all" || (s.prodi || "") === prodiFilter;
+    const matchKelas = kelasFilter === "all" || (s.kelas || "") === kelasFilter;
     const q = studentSearch.trim().toLowerCase();
     const matchSearch =
       !q ||
       s.full_name.toLowerCase().includes(q) ||
       (s.nim && s.nim.toLowerCase().includes(q)) ||
       s.email.toLowerCase().includes(q);
-    return matchProdi && matchSearch;
+    return matchProdi && matchKelas && matchSearch;
   });
 
   function toggleStudent(id: string) {
@@ -192,7 +356,7 @@ export default function AdminCoursesClient({
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Kelola Matakuliah</h1>
         <p className="text-sm text-slate-500">
-          Tambahkan matakuliah, tetapkan dosen pengampu, dan daftarkan mahasiswa dari database ke beberapa matakuliah sekaligus.
+          Tambahkan &amp; edit matakuliah (kode boleh sama untuk kelas berbeda), tetapkan 1 atau lebih dosen pengampu, dan daftarkan mahasiswa ke beberapa matakuliah.
         </p>
       </div>
 
@@ -223,7 +387,7 @@ export default function AdminCoursesClient({
         <form onSubmit={handleCreateCourse} className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Kode Matakuliah
+              Kode Matakuliah (boleh sama jika kelas berbeda)
             </label>
             <input
               type="text"
@@ -231,6 +395,20 @@ export default function AdminCoursesClient({
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder="Contoh: TIF301"
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Kelas
+            </label>
+            <input
+              type="text"
+              required
+              value={kelas}
+              onChange={(e) => setKelas(e.target.value)}
+              placeholder="Contoh: Kelas A"
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
             />
           </div>
@@ -250,25 +428,6 @@ export default function AdminCoursesClient({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Dosen Pengampu
-            </label>
-            <select
-              required
-              value={dosenId}
-              onChange={(e) => setDosenId(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
-            >
-              <option value="">-- Pilih Dosen --</option>
-              {dosenList.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.full_name} ({d.email})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">Semester</label>
             <input
               type="text"
@@ -277,6 +436,37 @@ export default function AdminCoursesClient({
               placeholder="Ganjil 2026/2027"
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
             />
+          </div>
+
+          {/* Multi-Dosen Selector */}
+          <div className="md:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Dosen Pengampu (dapat memilih lebih dari 1 dosen) — terpilih:{" "}
+              <strong>{selectedDosenIds.length}</strong>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-40 overflow-y-auto p-3 rounded-xl border border-slate-200 bg-slate-50">
+              {dosenList.map((d) => {
+                const checked = selectedDosenIds.includes(d.id);
+                return (
+                  <label
+                    key={d.id}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer transition ${
+                      checked
+                        ? "bg-indigo-50 border-indigo-400 text-indigo-900 font-semibold"
+                        : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleCreateDosen(d.id)}
+                      className="accent-indigo-600"
+                    />
+                    <span className="truncate">{d.full_name}</span>
+                  </label>
+                );
+              })}
+            </div>
           </div>
 
           <div className="md:col-span-2">
@@ -298,12 +488,149 @@ export default function AdminCoursesClient({
               disabled={loading}
               className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
             >
-              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <PlusCircle className="w-4 h-4" />}
+              {loading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <PlusCircle className="w-4 h-4" />
+              )}
               Simpan Matakuliah
             </button>
           </div>
         </form>
       </div>
+
+      {/* Modal Edit Matakuliah */}
+      {editingCourse && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEditCourse}
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-slate-900">Edit Matakuliah</h3>
+              <button
+                type="button"
+                onClick={() => setEditingCourse(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Kode Matakuliah
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editCode}
+                  onChange={(e) => setEditCode(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kelas</label>
+                <input
+                  type="text"
+                  required
+                  value={editKelas}
+                  onChange={(e) => setEditKelas(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Nama Matakuliah
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">Semester</label>
+                <input
+                  type="text"
+                  value={editSemester}
+                  onChange={(e) => setEditSemester(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Dosen Pengampu ({editDosenIds.length} dipilih)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-3 rounded-xl border border-slate-200 bg-slate-50">
+                  {dosenList.map((d) => {
+                    const checked = editDosenIds.includes(d.id);
+                    return (
+                      <label
+                        key={d.id}
+                        className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer ${
+                          checked
+                            ? "bg-indigo-50 border-indigo-400 text-indigo-900 font-semibold"
+                            : "bg-white border-slate-200 text-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleEditDosen(d.id)}
+                          className="accent-indigo-600"
+                        />
+                        <span className="truncate">{d.full_name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Deskripsi
+                </label>
+                <textarea
+                  rows={2}
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditingCourse(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={editSaving}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {editSaving ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                Simpan Perubahan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* PANEL DAFTARKAN MAHASISWA DATABASE KE BEBERAPA MATAKULIAH */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
@@ -314,7 +641,7 @@ export default function AdminCoursesClient({
               Daftarkan Mahasiswa (Database) ke Beberapa Matakuliah
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Pilih satu atau beberapa mahasiswa yang sudah ada di database, lalu pilih matakuliah tujuannya.
+              Filter berdasarkan Prodi atau Kelas, pilih mahasiswa, lalu pilih matakuliah tujuannya.
             </p>
           </div>
           <button
@@ -369,26 +696,38 @@ export default function AdminCoursesClient({
                   Pilih / Batal Semua
                 </button>
               </div>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
+              <div className="flex flex-wrap gap-2">
+                <div className="relative flex-1 min-w-[140px]">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={studentSearch}
                     onChange={(e) => setStudentSearch(e.target.value)}
-                    placeholder="Cari nama atau NIM..."
+                    placeholder="Cari nama / NIM..."
                     className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                   />
                 </div>
                 <select
                   value={prodiFilter}
                   onChange={(e) => setProdiFilter(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                 >
                   <option value="all">Semua Prodi</option>
                   {uniqueProdi.map((p) => (
                     <option key={p} value={p}>
                       {p}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={kelasFilter}
+                  onChange={(e) => setKelasFilter(e.target.value)}
+                  className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                >
+                  <option value="all">Semua Kelas</option>
+                  {uniqueKelas.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
                     </option>
                   ))}
                 </select>
@@ -418,11 +757,18 @@ export default function AdminCoursesClient({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
                           <p className="font-semibold text-slate-900 truncate">{s.full_name}</p>
-                          {s.prodi && (
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium shrink-0">
-                              {s.prodi}
-                            </span>
-                          )}
+                          <div className="flex gap-1 shrink-0">
+                            {s.kelas && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-semibold">
+                                {s.kelas}
+                              </span>
+                            )}
+                            {s.prodi && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-medium">
+                                {s.prodi}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <p className="text-slate-500 font-mono text-[11px] truncate">
                           {s.nim ? `NIM: ${s.nim}` : s.email}
@@ -457,7 +803,6 @@ export default function AdminCoursesClient({
               ) : (
                 courses.map((c) => {
                   const checked = selectedCourseIds.includes(c.id);
-                  const dosenObj = Array.isArray(c.dosen) ? c.dosen[0] : c.dosen;
                   return (
                     <label
                       key={c.id}
@@ -475,9 +820,12 @@ export default function AdminCoursesClient({
                         <p className="font-semibold text-slate-900 truncate">
                           <span className="font-mono text-indigo-700 mr-1.5">{c.code}</span>
                           {c.name}
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px]">
+                            {c.kelas || "Kelas A"}
+                          </span>
                         </p>
                         <p className="text-slate-500 text-[11px] truncate">
-                          Dosen: {dosenObj?.full_name || "-"} · {c.semester || "-"}
+                          Dosen: {getCourseDosenNames(c)} · {c.semester || "-"}
                         </p>
                       </div>
                     </label>
@@ -495,51 +843,58 @@ export default function AdminCoursesClient({
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
               <tr>
-                <th className="px-5 py-3">Kode</th>
-                <th className="px-5 py-3">Matakuliah</th>
-                <th className="px-5 py-3">Dosen Pengampu</th>
-                <th className="px-5 py-3">Semester</th>
-                <th className="px-5 py-3 text-right">Aksi</th>
+                <th className="px-4 py-3">Kode &amp; Kelas</th>
+                <th className="px-4 py-3">Matakuliah</th>
+                <th className="px-4 py-3">Dosen Pengampu</th>
+                <th className="px-4 py-3">Semester</th>
+                <th className="px-4 py-3 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {courses.map((c) => {
-                const dosenObj = Array.isArray(c.dosen) ? c.dosen[0] : c.dosen;
-                return (
-                  <tr key={c.id} className="hover:bg-slate-50">
-                    <td className="px-5 py-3.5 font-mono font-semibold text-indigo-700">
-                      {c.code}
-                    </td>
-                    <td className="px-5 py-3.5">
-                      <p className="font-medium text-slate-900">{c.name}</p>
-                      {c.description && (
-                        <p className="text-xs text-slate-500 line-clamp-1">{c.description}</p>
-                      )}
-                    </td>
-                    <td className="px-5 py-3.5 text-slate-700">
-                      {dosenObj?.full_name || "-"}
-                    </td>
-                    <td className="px-5 py-3.5 text-slate-600">{c.semester || "-"}</td>
-                    <td className="px-5 py-3.5 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <Link
-                          href={`/courses/${c.id}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-indigo-600 hover:bg-indigo-50"
-                        >
-                          Buka <ExternalLink className="w-3.5 h-3.5" />
-                        </Link>
-                        <button
-                          onClick={() => handleDelete(c.id, c.name)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                          title="Hapus matakuliah"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+              {courses.map((c) => (
+                <tr key={c.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3.5 whitespace-nowrap">
+                    <span className="font-mono font-semibold text-indigo-700">{c.code}</span>
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                      {c.kelas || "Kelas A"}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <p className="font-medium text-slate-900">{c.name}</p>
+                    {c.description && (
+                      <p className="text-xs text-slate-500 line-clamp-1">{c.description}</p>
+                    )}
+                  </td>
+                  <td className="px-4 py-3.5 text-slate-700 text-xs">
+                    {getCourseDosenNames(c)}
+                  </td>
+                  <td className="px-4 py-3.5 text-slate-600 text-xs">{c.semester || "-"}</td>
+                  <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1">
+                      <Link
+                        href={`/courses/${c.id}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-indigo-600 hover:bg-indigo-50"
+                      >
+                        Buka <ExternalLink className="w-3.5 h-3.5" />
+                      </Link>
+                      <button
+                        onClick={() => openEditModal(c)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                        title="Edit matakuliah"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleDelete(c.id, c.name)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                        title="Hapus matakuliah"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
               {courses.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-5 py-8 text-center text-slate-500">

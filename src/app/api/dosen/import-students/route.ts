@@ -6,6 +6,7 @@ interface StudentRow {
   nama: string;
   nim: string;
   prodi?: string;
+  kelas?: string;
 }
 
 export async function POST(request: Request) {
@@ -43,14 +44,22 @@ export async function POST(request: Request) {
     }
 
     if (caller.role === "dosen") {
-      const { data: course } = await supabase
-        .from("courses")
-        .select("id")
-        .eq("id", courseId)
-        .eq("dosen_id", user.id)
-        .single();
+      const [{ data: course }, { data: coDosen }] = await Promise.all([
+        supabase
+          .from("courses")
+          .select("id")
+          .eq("id", courseId)
+          .eq("dosen_id", user.id)
+          .maybeSingle(),
+        supabase
+          .from("course_dosens")
+          .select("id")
+          .eq("course_id", courseId)
+          .eq("dosen_id", user.id)
+          .maybeSingle(),
+      ]);
 
-      if (!course) {
+      if (!course && !coDosen) {
         return NextResponse.json(
           { error: "Anda tidak memiliki akses ke matakuliah ini." },
           { status: 403 }
@@ -63,6 +72,7 @@ export async function POST(request: Request) {
       nim: string;
       nama: string;
       prodi: string;
+      kelas: string;
       email: string;
       defaultPassword: string;
       status: "created_and_enrolled" | "enrolled_existing" | "failed";
@@ -73,12 +83,14 @@ export async function POST(request: Request) {
       const nama = String(row.nama || "").trim();
       const nim = String(row.nim || "").trim();
       const prodi = String(row.prodi || "").trim() || "Sistem Informasi";
+      const kelas = String(row.kelas || "").trim() || "Kelas A";
 
       if (!nama || !nim) {
         results.push({
           nim: nim || "-",
           nama: nama || "-",
           prodi,
+          kelas,
           email: "-",
           defaultPassword: "-",
           status: "failed",
@@ -91,11 +103,9 @@ export async function POST(request: Request) {
       const generatedEmail = `${cleanNim.toLowerCase()}@mahasiswa.lms.ac.id`;
       const defaultPassword = `Mhs${cleanNim}`;
 
-      // Cek apakah mahasiswa SUDAH ADA di database (berdasarkan NIM atau email, case-insensitive)
-      // Jika sudah ada -> langsung pakai data database yang ada & enroll ke matkul (TIDAK buat data baru)
       const { data: existingProfile } = await admin
         .from("profiles")
-        .select("id, email, full_name, nim, prodi")
+        .select("id, email, full_name, nim, prodi, kelas")
         .or(`nim.ilike.${cleanNim},email.ilike.${generatedEmail}`)
         .maybeSingle();
 
@@ -103,6 +113,7 @@ export async function POST(request: Request) {
       let usedEmail = existingProfile?.email || generatedEmail;
       let usedNama = existingProfile?.full_name || nama;
       let usedProdi = existingProfile?.prodi || prodi;
+      let usedKelas = existingProfile?.kelas || kelas;
       let status: "created_and_enrolled" | "enrolled_existing" = "enrolled_existing";
 
       if (!studentId) {
@@ -114,6 +125,7 @@ export async function POST(request: Request) {
             full_name: nama,
             nim: cleanNim,
             prodi,
+            kelas,
             role: "mahasiswa",
           },
         });
@@ -123,6 +135,7 @@ export async function POST(request: Request) {
             nim: cleanNim,
             nama,
             prodi,
+            kelas,
             email: generatedEmail,
             defaultPassword,
             status: "failed",
@@ -135,6 +148,7 @@ export async function POST(request: Request) {
         usedEmail = generatedEmail;
         usedNama = nama;
         usedProdi = prodi;
+        usedKelas = kelas;
         status = "created_and_enrolled";
 
         await admin.from("profiles").upsert({
@@ -143,12 +157,12 @@ export async function POST(request: Request) {
           full_name: nama,
           nim: cleanNim,
           prodi,
+          kelas,
           role: "mahasiswa",
           is_active: true,
         });
       }
 
-      // Enroll mahasiswa (lama maupun baru) ke matakuliah
       const { error: enrollErr } = await admin.from("enrollments").upsert(
         {
           course_id: courseId,
@@ -162,6 +176,7 @@ export async function POST(request: Request) {
           nim: cleanNim,
           nama: usedNama,
           prodi: usedProdi,
+          kelas: usedKelas,
           email: usedEmail,
           defaultPassword,
           status: "failed",
@@ -172,6 +187,7 @@ export async function POST(request: Request) {
           nim: cleanNim,
           nama: usedNama,
           prodi: usedProdi,
+          kelas: usedKelas,
           email: usedEmail,
           defaultPassword,
           status,

@@ -8,20 +8,30 @@ export interface Profile {
   full_name: string;
   nim: string | null;
   prodi: string | null;
+  kelas: string | null;
   role: UserRole;
   is_active: boolean;
   created_at: string;
+}
+
+export interface CourseDosen {
+  id?: string;
+  course_id?: string;
+  dosen_id: string;
+  dosen?: Pick<Profile, "id" | "full_name" | "email"> | null;
 }
 
 export interface Course {
   id: string;
   code: string;
   name: string;
+  kelas: string;
   description: string | null;
   semester: string | null;
   dosen_id: string | null;
   created_at: string;
   dosen?: Pick<Profile, "id" | "full_name" | "email"> | null;
+  course_dosens?: CourseDosen[];
 }
 
 export interface Enrollment {
@@ -86,7 +96,15 @@ export interface Question {
 }
 
 export interface ActivityLogEntry {
-  event: "tab_hidden" | "window_blur" | "tab_returned" | "quiz_started" | "quiz_submitted";
+  event:
+    | "tab_hidden"
+    | "window_blur"
+    | "tab_returned"
+    | "split_screen"
+    | "fullscreen_exit"
+    | "paste_blocked"
+    | "quiz_started"
+    | "quiz_submitted";
   timestamp: string;
   detail?: string;
   away_seconds?: number;

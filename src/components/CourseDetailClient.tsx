@@ -55,13 +55,14 @@ interface Props {
   courseAttempts: QuizAttempt[];
   courseSubmissions: AssignmentSubmission[];
   allStudents: Profile[];
-  managedCourses: Pick<Course, "id" | "code" | "name" | "semester">[];
+  managedCourses: Pick<Course, "id" | "code" | "name" | "kelas" | "semester">[];
 }
 
 interface ParsedStudent {
   nama: string;
   nim: string;
   prodi?: string;
+  kelas?: string;
 }
 
 interface ImportResult {
@@ -124,6 +125,7 @@ export default function CourseDetailClient({
   const [manualName, setManualName] = useState("");
   const [manualNim, setManualNim] = useState("");
   const [manualProdi, setManualProdi] = useState("Sistem Informasi");
+  const [manualKelas, setManualKelas] = useState(course.kelas || "Kelas A");
   const [manualLoading, setManualLoading] = useState(false);
   const [manualMsg, setManualMsg] = useState<{
     type: "success" | "error";
@@ -133,6 +135,7 @@ export default function CourseDetailClient({
   // State Tambah Mahasiswa dari Database ke 1 / Beberapa Matkul
   const [dbStudentSearch, setDbStudentSearch] = useState("");
   const [dbProdiFilter, setDbProdiFilter] = useState("all");
+  const [dbKelasFilter, setDbKelasFilter] = useState("all");
   const [selectedDbStudents, setSelectedDbStudents] = useState<string[]>([]);
   const [selectedTargetCourses, setSelectedTargetCourses] = useState<string[]>([course.id]);
   const [dbEnrollLoading, setDbEnrollLoading] = useState(false);
@@ -141,7 +144,17 @@ export default function CourseDetailClient({
     text: string;
   } | null>(null);
 
-  const dosenObj = Array.isArray(course.dosen) ? course.dosen[0] : course.dosen;
+  const dosenNames: string[] = [];
+  if (Array.isArray(course.course_dosens) && course.course_dosens.length > 0) {
+    course.course_dosens.forEach((cd) => {
+      const d = Array.isArray(cd.dosen) ? cd.dosen[0] : cd.dosen;
+      if (d?.full_name) dosenNames.push(d.full_name);
+    });
+  }
+  if (dosenNames.length === 0) {
+    const dosenObj = Array.isArray(course.dosen) ? course.dosen[0] : course.dosen;
+    if (dosenObj?.full_name) dosenNames.push(dosenObj.full_name);
+  }
 
   // --- HANDLERS MATERI ---
   async function handleAddMaterial(e: React.FormEvent) {
@@ -261,11 +274,11 @@ export default function CourseDetailClient({
   // --- HANDLERS EXCEL MAHASISWA ---
   function handleDownloadTemplate() {
     const sampleData = [
-      { Nama: "Ahmad Fauzi", NIM: "202401001", Prodi: "Sistem Informasi" },
-      { Nama: "Siti Rahmawati", NIM: "202401002", Prodi: "Teknik Informatika" },
+      { Nama: "Ahmad Fauzi", NIM: "202401001", Prodi: "Sistem Informasi", Kelas: "Kelas A" },
+      { Nama: "Siti Rahmawati", NIM: "202401002", Prodi: "Sistem Informasi", Kelas: "Kelas B" },
     ];
     const worksheet = XLSX.utils.json_to_sheet(sampleData);
-    worksheet["!cols"] = [{ wch: 30 }, { wch: 18 }, { wch: 24 }];
+    worksheet["!cols"] = [{ wch: 30 }, { wch: 18 }, { wch: 22 }, { wch: 14 }];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Mahasiswa");
     XLSX.writeFile(workbook, `template_mahasiswa_${course.code}.xlsx`);
@@ -291,10 +304,12 @@ export default function CourseDetailClient({
           const namaKey = keys.find((k) => k.toLowerCase().includes("nama"));
           const nimKey = keys.find((k) => k.toLowerCase().includes("nim"));
           const prodiKey = keys.find((k) => k.toLowerCase().includes("prodi"));
+          const kelasKey = keys.find((k) => k.toLowerCase().includes("kelas"));
           return {
             nama: namaKey ? String(row[namaKey] ?? "").trim() : "",
             nim: nimKey ? String(row[nimKey] ?? "").trim() : "",
             prodi: prodiKey ? String(row[prodiKey] ?? "").trim() : "",
+            kelas: kelasKey ? String(row[kelasKey] ?? "").trim() : "",
           };
         })
         .filter((r) => r.nama || r.nim);
@@ -320,6 +335,7 @@ export default function CourseDetailClient({
               nama: manualName.trim(),
               nim: manualNim.trim(),
               prodi: manualProdi.trim() || "Sistem Informasi",
+              kelas: manualKelas.trim() || "Kelas A",
             },
           ],
         }),
@@ -419,15 +435,24 @@ export default function CourseDetailClient({
     )
   ).sort();
 
+  const uniqueDbKelas = Array.from(
+    new Set(
+      allStudents
+        .map((s) => s.kelas)
+        .filter((k): k is string => !!k && k.trim().length > 0)
+    )
+  ).sort();
+
   const filteredDbStudents = allStudents.filter((s) => {
     const matchProdi = dbProdiFilter === "all" || (s.prodi || "") === dbProdiFilter;
+    const matchKelas = dbKelasFilter === "all" || (s.kelas || "") === dbKelasFilter;
     const q = dbStudentSearch.trim().toLowerCase();
     const matchQuery =
       !q ||
       s.full_name.toLowerCase().includes(q) ||
       (s.nim && s.nim.toLowerCase().includes(q)) ||
       s.email.toLowerCase().includes(q);
-    return matchProdi && matchQuery;
+    return matchProdi && matchKelas && matchQuery;
   });
 
   function toggleDbStudent(id: string) {
@@ -574,6 +599,9 @@ export default function CourseDetailClient({
             <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">
               {course.code}
             </span>
+            <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-semibold">
+              {course.kelas || "Kelas A"}
+            </span>
             <span className="text-xs text-slate-500">{course.semester}</span>
           </div>
           <h1 className="text-2xl font-bold text-slate-900">{course.name}</h1>
@@ -581,7 +609,10 @@ export default function CourseDetailClient({
             <p className="text-sm text-slate-600 mt-1">{course.description}</p>
           )}
           <p className="text-xs text-slate-500 mt-3">
-            Dosen Pengampu: <span className="font-semibold text-slate-700">{dosenObj?.full_name || "-"}</span>
+            Dosen Pengampu:{" "}
+            <span className="font-semibold text-slate-700">
+              {dosenNames.length > 0 ? dosenNames.join(", ") : "-"}
+            </span>
           </p>
         </div>
       </div>
@@ -1146,26 +1177,38 @@ export default function CourseDetailClient({
                       Pilih / Batal Semua
                     </button>
                   </div>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
+                  <div className="flex flex-wrap gap-2">
+                    <div className="relative flex-1 min-w-[130px]">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={dbStudentSearch}
                         onChange={(e) => setDbStudentSearch(e.target.value)}
-                        placeholder="Cari nama atau NIM..."
+                        placeholder="Cari nama / NIM..."
                         className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                       />
                     </div>
                     <select
                       value={dbProdiFilter}
                       onChange={(e) => setDbProdiFilter(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                      className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                     >
                       <option value="all">Semua Prodi</option>
                       {uniqueDbProdi.map((p) => (
                         <option key={p} value={p}>
                           {p}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={dbKelasFilter}
+                      onChange={(e) => setDbKelasFilter(e.target.value)}
+                      className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                    >
+                      <option value="all">Semua Kelas</option>
+                      {uniqueDbKelas.map((k) => (
+                        <option key={k} value={k}>
+                          {k}
                         </option>
                       ))}
                     </select>
@@ -1201,6 +1244,7 @@ export default function CourseDetailClient({
                               <p className="text-slate-500 font-mono text-[11px] truncate">
                                 {s.nim || s.email}
                                 {s.prodi ? ` · ${s.prodi}` : ""}
+                                {s.kelas ? ` · ${s.kelas}` : ""}
                               </p>
                             </div>
                           </div>
@@ -1308,7 +1352,7 @@ export default function CourseDetailClient({
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   Nama Lengkap
@@ -1343,6 +1387,16 @@ export default function CourseDetailClient({
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kelas</label>
+                <input
+                  type="text"
+                  value={manualKelas}
+                  onChange={(e) => setManualKelas(e.target.value)}
+                  placeholder="Kelas A"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
               <div className="flex items-end">
                 <button
                   type="submit"
@@ -1354,7 +1408,7 @@ export default function CourseDetailClient({
                   ) : (
                     <UserPlus className="w-4 h-4" />
                   )}
-                  Tambah Mahasiswa
+                  Tambah
                 </button>
               </div>
             </div>
@@ -1511,7 +1565,12 @@ export default function CourseDetailClient({
                           {st?.full_name || "-"}
                         </td>
                         <td className="px-5 py-3 text-xs text-slate-700">
-                          {st?.prodi || "-"}
+                          <p>{st?.prodi || "-"}</p>
+                          {st?.kelas && (
+                            <p className="text-[11px] font-semibold text-indigo-600">
+                              {st.kelas}
+                            </p>
+                          )}
                         </td>
                         <td className="px-5 py-3 text-slate-600 text-xs">
                           {st?.email || "-"}

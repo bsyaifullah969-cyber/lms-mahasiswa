@@ -11,7 +11,9 @@ export default async function AdminCoursesPage() {
     await Promise.all([
       supabase
         .from("courses")
-        .select("*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email)")
+        .select(
+          "*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email), course_dosens(dosen_id, dosen:profiles!course_dosens_dosen_id_fkey(id, full_name, email))"
+        )
         .order("created_at", { ascending: false }),
       supabase
         .from("profiles")
@@ -20,7 +22,7 @@ export default async function AdminCoursesPage() {
         .order("full_name"),
       supabase
         .from("profiles")
-        .select("id, full_name, email, nim, prodi, role, is_active, created_at")
+        .select("id, full_name, email, nim, prodi, kelas, role, is_active, created_at")
         .eq("role", "mahasiswa")
         .order("nim", { ascending: true }),
     ]);

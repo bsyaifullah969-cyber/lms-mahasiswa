@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { detectAiEssay } from "@/lib/aiDetector";
 import type {
   Assessment,
   AssignmentSubmission,
@@ -26,6 +27,7 @@ import {
   RotateCcw,
   Check,
   Loader2,
+  Bot,
 } from "lucide-react";
 
 interface Props {
@@ -408,6 +410,11 @@ export default function AssessmentResultsClient({
                               {st.prodi}
                             </span>
                           )}
+                          {st?.kelas && (
+                            <span className="text-[11px] bg-slate-100 text-slate-700 px-2 py-0.5 rounded-full font-semibold">
+                              {st.kelas}
+                            </span>
+                          )}
                           {at.is_test_attempt && (
                             <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold">
                               Testing Dosen
@@ -602,7 +609,11 @@ export default function AssessmentResultsClient({
                             <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 max-h-56 overflow-y-auto">
                               {at.activity_logs.map((log, i) => {
                                 const isViolation =
-                                  log.event === "tab_hidden" || log.event === "window_blur";
+                                  log.event === "tab_hidden" ||
+                                  log.event === "window_blur" ||
+                                  log.event === "split_screen" ||
+                                  log.event === "fullscreen_exit" ||
+                                  log.event === "paste_blocked";
                                 return (
                                   <div
                                     key={i}
@@ -618,6 +629,12 @@ export default function AssessmentResultsClient({
                                           ? "⚠️ Pindah Tab / Minimize"
                                           : log.event === "window_blur"
                                           ? "⚠️ Keluar Jendela Browser"
+                                          : log.event === "split_screen"
+                                          ? "🚫 Split-Screen / Dual Window Terdeteksi"
+                                          : log.event === "fullscreen_exit"
+                                          ? "🚫 Keluar Mode Layar Penuh"
+                                          : log.event === "paste_blocked"
+                                          ? "🚫 Percobaan Paste Diblokir"
                                           : log.event === "tab_returned"
                                           ? "↩️ Kembali ke Halaman Soal"
                                           : log.event === "quiz_started"
@@ -688,32 +705,75 @@ export default function AssessmentResultsClient({
                                     </span>
                                   </div>
                                 ) : (
-                                  <div className="space-y-2">
-                                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 whitespace-pre-wrap">
-                                      {ans?.essay_answer || "(Tidak dijawab)"}
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      <label className="text-xs font-medium text-slate-600">
-                                        Nilai Essay (0–{q.points}):
-                                      </label>
-                                      <input
-                                        type="number"
-                                        min={0}
-                                        max={q.points}
-                                        value={
-                                          essayScores[scoreKey] ??
-                                          String(ans?.points_awarded ?? 0)
-                                        }
-                                        onChange={(e) =>
-                                          setEssayScores((prev) => ({
-                                            ...prev,
-                                            [scoreKey]: e.target.value,
-                                          }))
-                                        }
-                                        className="w-24 px-2.5 py-1 rounded-lg border border-slate-300 text-xs"
-                                      />
-                                    </div>
-                                  </div>
+                                  (() => {
+                                    const pasteBlockedCount = (at.activity_logs || []).filter(
+                                      (l) => l.event === "paste_blocked"
+                                    ).length;
+                                    const ai = detectAiEssay(ans?.essay_answer, {
+                                      pasteBlockedCount,
+                                      tabSwitchCount: at.tab_switch_count,
+                                    });
+                                    const aiStyle =
+                                      ai.level === "high"
+                                        ? "bg-red-50 border-red-200 text-red-800"
+                                        : ai.level === "medium"
+                                        ? "bg-amber-50 border-amber-200 text-amber-900"
+                                        : "bg-emerald-50 border-emerald-200 text-emerald-800";
+
+                                    return (
+                                      <div className="space-y-2.5">
+                                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 whitespace-pre-wrap">
+                                          {ans?.essay_answer || "(Tidak dijawab)"}
+                                        </div>
+
+                                        {/* Panel Deteksi AI untuk Jawaban Uraian */}
+                                        {ans?.essay_answer && (
+                                          <div
+                                            className={`p-3 rounded-xl border text-xs space-y-1 ${aiStyle}`}
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                                              <span className="inline-flex items-center gap-1.5">
+                                                <Bot className="w-4 h-4" />
+                                                Deteksi AI (Uraian): {ai.label}
+                                              </span>
+                                              <span className="font-mono px-2 py-0.5 rounded-full bg-white/70">
+                                                Skor AI: {ai.score}%
+                                              </span>
+                                            </div>
+                                            {ai.reasons.length > 0 && (
+                                              <ul className="list-disc pl-4 space-y-0.5 text-[11px] opacity-90">
+                                                {ai.reasons.map((r, rIdx) => (
+                                                  <li key={rIdx}>{r}</li>
+                                                ))}
+                                              </ul>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        <div className="flex items-center gap-2">
+                                          <label className="text-xs font-medium text-slate-600">
+                                            Nilai Essay (0–{q.points}):
+                                          </label>
+                                          <input
+                                            type="number"
+                                            min={0}
+                                            max={q.points}
+                                            value={
+                                              essayScores[scoreKey] ??
+                                              String(ans?.points_awarded ?? 0)
+                                            }
+                                            onChange={(e) =>
+                                              setEssayScores((prev) => ({
+                                                ...prev,
+                                                [scoreKey]: e.target.value,
+                                              }))
+                                            }
+                                            className="w-24 px-2.5 py-1 rounded-lg border border-slate-300 text-xs"
+                                          />
+                                        </div>
+                                      </div>
+                                    );
+                                  })()
                                 )}
                               </div>
                             );

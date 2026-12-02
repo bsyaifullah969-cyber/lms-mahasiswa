@@ -17,6 +17,7 @@ import {
   Clock,
   EyeOff,
   Loader2,
+  Maximize2,
   Send,
   ShieldAlert,
 } from "lucide-react";
@@ -55,6 +56,10 @@ export default function QuizTakerClient({
     existingAttempt?.activity_logs || []
   );
   const [warningBanner, setWarningBanner] = useState<string | null>(null);
+  const [pasteAlert, setPasteAlert] = useState<string | null>(null);
+  const [splitScreenBlocked, setSplitScreenBlocked] = useState<boolean>(false);
+  const [blockReason, setBlockReason] = useState<string>("");
+
   const [resultSummary, setResultSummary] = useState<{
     autoScore: number;
     maxScore: number;
@@ -65,7 +70,7 @@ export default function QuizTakerClient({
   const durationSec = (assessment.duration_minutes || 60) * 60;
   const [secondsLeft, setSecondsLeft] = useState<number>(durationSec);
 
-  // Ref untuk melacak kapan user meninggalkan tab
+  // Ref untuk melacak kapan user meninggalkan tab / split-screen
   const leftAtRef = useRef<number | null>(null);
   const logsRef = useRef<ActivityLogEntry[]>(activityLogs);
   const switchCountRef = useRef<number>(tabSwitchCount);
@@ -88,7 +93,6 @@ export default function QuizTakerClient({
     attemptIdRef.current = attemptId;
   }, [attemptId]);
 
-  // Sinkronisasi log aktivitas anti-cheat ke Supabase secara real-time
   const syncLogsToDb = useCallback(
     async (newCount: number, newAwaySecs: number, newLogs: ActivityLogEntry[]) => {
       if (!attemptIdRef.current) return;
@@ -105,12 +109,12 @@ export default function QuizTakerClient({
     []
   );
 
-  // DETEKSI MENINGGALKAN HALAMAN SOAL (visibilitychange & window blur)
-  useEffect(() => {
-    if (!started || submitted) return;
-
-    function recordLeave(eventType: "tab_hidden" | "window_blur", detail: string) {
-      if (leftAtRef.current !== null) return; // cegah duplikasi jika blur + visibilitychange firing bersamaan
+  const recordViolationStart = useCallback(
+    (
+      eventType: "tab_hidden" | "window_blur" | "split_screen" | "fullscreen_exit",
+      detail: string
+    ) => {
+      if (leftAtRef.current !== null) return;
       leftAtRef.current = Date.now();
 
       const nextCount = switchCountRef.current + 1;
@@ -126,62 +130,170 @@ export default function QuizTakerClient({
       setTabSwitchCount(nextCount);
       setActivityLogs(nextLogs);
       setWarningBanner(
-        `Peringatan! Anda terdeteksi meninggalkan halaman soal (${nextCount}x). Setiap detik di luar halaman akan mengurangi nilai sebesar 5 poin (setelah di-approve dosen).`
+        `Peringatan! ${detail} (${nextCount}x). Setiap detik pelanggaran mengurangi nilai 5 poin (setelah di-approve dosen).`
       );
       syncLogsToDb(nextCount, awaySecondsRef.current, nextLogs);
+    },
+    [syncLogsToDb]
+  );
+
+  const recordViolationEnd = useCallback(() => {
+    if (leftAtRef.current === null) return;
+    const awaySeconds = Math.max(1, Math.round((Date.now() - leftAtRef.current) / 1000));
+    leftAtRef.current = null;
+
+    const nextTotalAway = awaySecondsRef.current + awaySeconds;
+    awaySecondsRef.current = nextTotalAway;
+    setTotalAwaySeconds(nextTotalAway);
+
+    const entry: ActivityLogEntry = {
+      event: "tab_returned",
+      timestamp: new Date().toISOString(),
+      away_seconds: awaySeconds,
+      detail: `Kembali normal ke layar penuh setelah ${awaySeconds} detik (total: ${nextTotalAway} detik)`,
+    };
+    const nextLogs = [...logsRef.current, entry];
+    logsRef.current = nextLogs;
+    setActivityLogs(nextLogs);
+    syncLogsToDb(switchCountRef.current, nextTotalAway, nextLogs);
+  }, [syncLogsToDb]);
+
+  // Helper cek Split-Screen / Dual Window & Fullscreen (Desktop)
+  const checkScreenIntegrity = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const isDesktop = window.screen.availWidth >= 900;
+    if (!isDesktop) {
+      setSplitScreenBlocked(false);
+      return;
     }
 
-    function recordReturn() {
-      if (leftAtRef.current === null) return;
-      const awaySeconds = Math.max(1, Math.round((Date.now() - leftAtRef.current) / 1000));
-      leftAtRef.current = null;
+    const isNarrowWindow =
+      window.outerWidth < window.screen.availWidth * 0.85 ||
+      window.innerWidth < window.screen.availWidth * 0.8;
+    const isFullscreenSupported = !!document.fullscreenEnabled;
+    const isNotFullscreen = isFullscreenSupported && !document.fullscreenElement;
 
-      const nextTotalAway = awaySecondsRef.current + awaySeconds;
-      awaySecondsRef.current = nextTotalAway;
-      setTotalAwaySeconds(nextTotalAway);
-
-      const entry: ActivityLogEntry = {
-        event: "tab_returned",
-        timestamp: new Date().toISOString(),
-        away_seconds: awaySeconds,
-        detail: `Kembali ke halaman soal setelah ${awaySeconds} detik (total: ${nextTotalAway} detik)`,
-      };
-      const nextLogs = [...logsRef.current, entry];
-      logsRef.current = nextLogs;
-      setActivityLogs(nextLogs);
-      syncLogsToDb(switchCountRef.current, nextTotalAway, nextLogs);
+    if (isNarrowWindow) {
+      setSplitScreenBlocked(true);
+      setBlockReason(
+        "Terdeteksi mode Split-Screen / Dual Window (layar kiri-kanan)! Tutup jendela samping dan masuk ke Mode Layar Penuh untuk melanjutkan pengerjaan."
+      );
+      recordViolationStart(
+        "split_screen",
+        `Split-screen / dual window terdeteksi (lebar jendela ${window.innerWidth}px dari layar ${window.screen.availWidth}px)`
+      );
+    } else if (isNotFullscreen) {
+      setSplitScreenBlocked(true);
+      setBlockReason(
+        "Anda keluar dari Mode Layar Penuh (Fullscreen). Klik tombol di bawah untuk kembali ke Layar Penuh agar dapat melanjutkan soal."
+      );
+      recordViolationStart(
+        "fullscreen_exit",
+        "Keluar dari Mode Layar Penuh (Fullscreen)"
+      );
+    } else {
+      setSplitScreenBlocked(false);
+      if (!document.hidden && document.hasFocus()) {
+        recordViolationEnd();
+      }
     }
+  }, [recordViolationEnd, recordViolationStart]);
+
+  async function enterFullscreen() {
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Abaikan jika browser memblokir
+    }
+    setTimeout(() => {
+      checkScreenIntegrity();
+    }, 250);
+  }
+
+  // DETEKSI MENINGGALKAN HALAMAN + ANTI SPLIT-SCREEN / DUAL-WINDOW
+  useEffect(() => {
+    if (!started || submitted) return;
 
     function handleVisibilityChange() {
       if (document.hidden) {
-        recordLeave("tab_hidden", "Berpindah tab atau meminimalkan browser");
+        recordViolationStart("tab_hidden", "Berpindah tab atau meminimalkan browser");
       } else {
-        recordReturn();
+        checkScreenIntegrity();
       }
     }
 
     function handleWindowBlur() {
-      recordLeave("window_blur", "Fokus jendela berpindah ke aplikasi/jendela lain");
+      recordViolationStart(
+        "window_blur",
+        "Fokus jendela berpindah ke jendela/aplikasi lain"
+      );
     }
 
     function handleWindowFocus() {
-      recordReturn();
+      checkScreenIntegrity();
+    }
+
+    function handleResizeOrFullscreen() {
+      checkScreenIntegrity();
     }
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("blur", handleWindowBlur);
     window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("resize", handleResizeOrFullscreen);
+    document.addEventListener("fullscreenchange", handleResizeOrFullscreen);
+
+    // Cek berkala setiap 2 detik untuk mencegah dual-window/split-screen
+    const screenInterval = setInterval(checkScreenIntegrity, 2000);
+    // Cek langsung saat pertama kali mulai
+    const initTimer = setTimeout(checkScreenIntegrity, 600);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", handleWindowBlur);
       window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("resize", handleResizeOrFullscreen);
+      document.removeEventListener("fullscreenchange", handleResizeOrFullscreen);
+      clearInterval(screenInterval);
+      clearTimeout(initTimer);
     };
-  }, [started, submitted, syncLogsToDb]);
+  }, [started, submitted, checkScreenIntegrity, recordViolationStart]);
 
-  // Mulai mengerjakan soal -> buat record di quiz_attempts
+  // Catat percobaan Paste / Drop yang diblokir pada jawaban Essay
+  function handleBlockedPaste(questionNumber: number) {
+    setPasteAlert(
+      `Paste / tempel teks dinonaktifkan pada Soal #${questionNumber}! Silakan ketik jawaban uraian Anda secara langsung.`
+    );
+    const entry: ActivityLogEntry = {
+      event: "paste_blocked",
+      timestamp: new Date().toISOString(),
+      detail: `Percobaan paste/drop teks diblokir pada Soal #${questionNumber}`,
+    };
+    const nextLogs = [...logsRef.current, entry];
+    logsRef.current = nextLogs;
+    setActivityLogs(nextLogs);
+    syncLogsToDb(switchCountRef.current, awaySecondsRef.current, nextLogs);
+  }
+
+  // Mulai mengerjakan soal -> masuk fullscreen & buat record di quiz_attempts
   async function handleStartQuiz() {
     setStarting(true);
+
+    // Wajib masuk Mode Layar Penuh pada desktop
+    try {
+      if (
+        window.screen.availWidth >= 900 &&
+        document.documentElement.requestFullscreen &&
+        !document.fullscreenElement
+      ) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Akan ditangani oleh overlay checkScreenIntegrity
+    }
+
     const supabase = createClient();
     const maxScore = questions.reduce((sum, q) => sum + q.points, 0);
     const initialLog: ActivityLogEntry[] = [
@@ -222,6 +334,13 @@ export default function QuizTakerClient({
   const handleSubmitQuiz = useCallback(async () => {
     if (!attemptIdRef.current || submitting || submitted) return;
     setSubmitting(true);
+
+    // Jika sedang dalam status pelanggaran saat submit, tutup perhitungannya dulu
+    if (leftAtRef.current !== null) {
+      const extraSecs = Math.max(1, Math.round((Date.now() - leftAtRef.current) / 1000));
+      awaySecondsRef.current += extraSecs;
+      leftAtRef.current = null;
+    }
 
     const supabase = createClient();
     let autoScore = 0;
@@ -271,7 +390,7 @@ export default function QuizTakerClient({
       {
         event: "quiz_submitted",
         timestamp: new Date().toISOString(),
-        detail: `Selesai dikumpulkan. Total pindah halaman: ${switchCountRef.current}x (${awaySecondsRef.current} detik)`,
+        detail: `Selesai dikumpulkan. Total pelanggaran: ${switchCountRef.current}x (${awaySecondsRef.current} detik)`,
       },
     ];
 
@@ -297,6 +416,11 @@ export default function QuizTakerClient({
       return;
     }
 
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+
+    setTotalAwaySeconds(awaySecondsRef.current);
     setSubmitted(true);
     setResultSummary({ autoScore, maxScore, hasEssay });
   }, [answers, questions, submitted, submitting]);
@@ -378,7 +502,7 @@ export default function QuizTakerClient({
                 tabSwitchCount > 0 ? "text-red-700" : "text-emerald-700"
               }`}
             >
-              Deteksi Meninggalkan Halaman
+              Deteksi Pelanggaran (Tab / Split-Screen)
             </p>
             <p
               className={`text-3xl font-bold mt-1 ${
@@ -391,7 +515,7 @@ export default function QuizTakerClient({
             <p className="text-xs text-slate-600 mt-1">
               {totalAwaySeconds > 0
                 ? `Estimasi penalti: -${totalAwaySeconds * 5} poin (menunggu approval dosen).`
-                : "Tidak ada pelanggaran perpindahan halaman."}
+                : "Tidak ada pelanggaran perpindahan halaman / split-screen."}
             </p>
           </div>
         </div>
@@ -416,7 +540,7 @@ export default function QuizTakerClient({
     );
   }
 
-  // Tampilan Pra-Mulai (Instruksi & Persetujuan Anti-Cheat)
+  // Tampilan Pra-Mulai (Instruksi & Persetujuan Anti-Cheat Fullscreen)
   if (!started) {
     return (
       <div className="max-w-2xl mx-auto space-y-4">
@@ -433,8 +557,8 @@ export default function QuizTakerClient({
             <div>
               <p className="font-bold">Mode Testing Dosen (Simulasi Role Mahasiswa)</p>
               <p className="text-xs mt-0.5">
-                Anda sedang menguji soal yang telah dibuat. Nilai otomatis Pilihan Ganda dan
-                deteksi pindah tab akan aktif persis seperti yang dialami mahasiswa.
+                Anda sedang menguji soal yang telah dibuat. Mode Layar Penuh, anti split-screen,
+                blokir paste essay, dan nilai otomatis PG akan aktif persis seperti mahasiswa.
               </p>
             </div>
           </div>
@@ -463,12 +587,23 @@ export default function QuizTakerClient({
 
           <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs space-y-1.5">
             <p className="font-bold flex items-center gap-1.5 text-sm">
-              <ShieldAlert className="w-4 h-4" /> Perhatian: Pengawasan Aktif
+              <ShieldAlert className="w-4 h-4" /> Peraturan &amp; Pengawasan Ujian Aktif
             </p>
-            <p>
-              Sistem akan mendeteksi dan mencatat secara otomatis apabila Anda berpindah tab,
-              membuka jendela lain, atau meninggalkan halaman soal selama pengerjaan berlangsung.
-            </p>
+            <ul className="list-disc pl-4 space-y-1">
+              <li>
+                Ujian wajib dikerjakan dalam <strong>Mode Layar Penuh (Fullscreen)</strong>.
+                Penggunaan <strong>Split-Screen / Dual Window (kiri-kanan)</strong> akan
+                otomatis memblokir soal dan dicatat sebagai pelanggaran.
+              </li>
+              <li>
+                Setiap detik meninggalkan halaman / keluar layar penuh akan mengurangi nilai{" "}
+                <strong>5 poin/detik</strong> (setelah di-approve dosen).
+              </li>
+              <li>
+                Fitur <strong>Copy-Paste / Drag-Drop dinonaktifkan</strong> pada lembar jawaban
+                uraian (Essay), dan jawaban uraian akan melalui pemeriksaan <strong>Deteksi AI</strong>.
+              </li>
+            </ul>
           </div>
 
           <button
@@ -476,8 +611,12 @@ export default function QuizTakerClient({
             disabled={starting}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
-            {starting && <Loader2 className="w-4 h-4 animate-spin" />}
-            Mulai Mengerjakan Sekarang
+            {starting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Maximize2 className="w-4 h-4" />
+            )}
+            Masuk Layar Penuh &amp; Mulai Mengerjakan
           </button>
         </div>
       </div>
@@ -486,7 +625,34 @@ export default function QuizTakerClient({
 
   // Tampilan Pengerjaan Soal Aktif
   return (
-    <div className="max-w-3xl mx-auto space-y-5">
+    <div className="max-w-3xl mx-auto space-y-5 relative">
+      {/* OVERLAY PEMBLOKIR SPLIT-SCREEN / KELUAR FULLSCREEN */}
+      {splitScreenBlocked && (
+        <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-2xl p-6 text-center space-y-4 shadow-2xl border-2 border-red-500">
+            <div className="w-14 h-14 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-bold text-red-700">
+              Pengerjaan Soal Diblokir Sementara!
+            </h2>
+            <p className="text-sm text-slate-700">{blockReason}</p>
+            <p className="text-xs font-semibold text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-200">
+              Pelanggaran tercatat: {tabSwitchCount}x · Penalti 5 poin/detik sedang berjalan
+              hingga Anda kembali ke Mode Layar Penuh.
+            </p>
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4" />
+              Kembali ke Mode Layar Penuh
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Sticky Header Timer & Status Anti-Cheat */}
       <div className="sticky top-2 z-20 bg-white/95 backdrop-blur rounded-2xl border border-slate-200 px-5 py-3.5 shadow-md flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -507,7 +673,7 @@ export default function QuizTakerClient({
             }`}
           >
             <EyeOff className="w-3.5 h-3.5" />
-            Pindah Tab: {tabSwitchCount}x
+            Pelanggaran: {tabSwitchCount}x ({totalAwaySeconds} dtk)
           </div>
 
           <div
@@ -530,8 +696,24 @@ export default function QuizTakerClient({
         </div>
       )}
 
+      {pasteAlert && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600" />
+            {pasteAlert}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPasteAlert(null)}
+            className="text-amber-700 underline cursor-pointer shrink-0"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
       {/* Daftar Soal */}
-      <div className="space-y-4">
+      <div className="space-y-4 select-none">
         {questions.map((q, idx) => (
           <div
             key={q.id}
@@ -542,7 +724,8 @@ export default function QuizTakerClient({
                 Soal {idx + 1} dari {questions.length}
               </span>
               <span className="text-xs text-slate-500">
-                {q.type === "multiple_choice" ? "Pilihan Ganda" : "Essay"} · {q.points} poin
+                {q.type === "multiple_choice" ? "Pilihan Ganda" : "Essay (Uraian)"} · {q.points}{" "}
+                poin
               </span>
             </div>
 
@@ -580,15 +763,39 @@ export default function QuizTakerClient({
                 })}
               </div>
             ) : (
-              <textarea
-                rows={4}
-                value={answers[q.id] || ""}
-                onChange={(e) =>
-                  setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
-                }
-                placeholder="Tuliskan jawaban essay Anda di sini..."
-                className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500"
-              />
+              <div className="space-y-1.5 select-text">
+                <textarea
+                  rows={5}
+                  value={answers[q.id] || ""}
+                  onChange={(e) =>
+                    setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                  }
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    handleBlockedPaste(idx + 1);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleBlockedPaste(idx + 1);
+                  }}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onKeyDown={(e) => {
+                    if (
+                      ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") ||
+                      (e.shiftKey && e.key === "Insert")
+                    ) {
+                      e.preventDefault();
+                      handleBlockedPaste(idx + 1);
+                    }
+                  }}
+                  placeholder="Ketik jawaban uraian Anda di sini (fitur paste dinonaktifkan)..."
+                  className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500"
+                />
+                <p className="text-[11px] text-slate-400">
+                  * Paste (Ctrl+V / klik kanan) dan drag-drop dinonaktifkan pada lembar jawaban
+                  uraian.
+                </p>
+              </div>
             )}
           </div>
         ))}

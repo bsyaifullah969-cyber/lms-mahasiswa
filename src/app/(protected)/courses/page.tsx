@@ -9,7 +9,9 @@ export default async function CoursesPage() {
 
   const { data: courses } = await supabase
     .from("courses")
-    .select("*, dosen:profiles!courses_dosen_id_fkey(full_name, email)")
+    .select(
+      "*, dosen:profiles!courses_dosen_id_fkey(full_name, email), course_dosens(dosen_id, dosen:profiles!course_dosens_dosen_id_fkey(full_name))"
+    )
     .order("created_at", { ascending: false });
 
   return (
@@ -48,9 +50,20 @@ export default async function CoursesPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {courses.map((course) => {
-            const dosenObj = Array.isArray(course.dosen)
-              ? course.dosen[0]
-              : course.dosen;
+            const dosenNames: string[] = [];
+            if (Array.isArray(course.course_dosens) && course.course_dosens.length > 0) {
+              course.course_dosens.forEach(
+                (cd: { dosen?: { full_name?: string } | { full_name?: string }[] }) => {
+                  const d = Array.isArray(cd.dosen) ? cd.dosen[0] : cd.dosen;
+                  if (d?.full_name) dosenNames.push(d.full_name);
+                }
+              );
+            }
+            if (dosenNames.length === 0) {
+              const primary = Array.isArray(course.dosen) ? course.dosen[0] : course.dosen;
+              if (primary?.full_name) dosenNames.push(primary.full_name);
+            }
+
             return (
               <Link
                 key={course.id}
@@ -59,9 +72,14 @@ export default async function CoursesPage() {
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">
-                      {course.code}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">
+                        {course.code}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                        {course.kelas || "Kelas A"}
+                      </span>
+                    </div>
                     <span className="text-xs text-slate-500">
                       {course.semester || "-"}
                     </span>
@@ -78,10 +96,12 @@ export default async function CoursesPage() {
 
                 <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                   <span className="inline-flex items-center gap-1.5 truncate">
-                    <User className="w-3.5 h-3.5" />
-                    {dosenObj?.full_name || "Belum ada dosen"}
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      {dosenNames.length > 0 ? dosenNames.join(", ") : "Belum ada dosen"}
+                    </span>
                   </span>
-                  <span className="inline-flex items-center gap-1 text-indigo-600 font-semibold shrink-0">
+                  <span className="inline-flex items-center gap-1 text-indigo-600 font-semibold shrink-0 ml-2">
                     Buka <ArrowRight className="w-3.5 h-3.5" />
                   </span>
                 </div>

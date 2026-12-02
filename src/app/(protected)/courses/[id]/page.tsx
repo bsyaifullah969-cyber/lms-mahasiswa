@@ -24,7 +24,9 @@ export default async function CourseDetailPage({
 
   const { data: course } = await supabase
     .from("courses")
-    .select("*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email)")
+    .select(
+      "*, dosen:profiles!courses_dosen_id_fkey(id, full_name, email), course_dosens(dosen_id, dosen:profiles!course_dosens_dosen_id_fkey(id, full_name, email))"
+    )
     .eq("id", id)
     .single();
 
@@ -32,9 +34,13 @@ export default async function CourseDetailPage({
     notFound();
   }
 
+  const isCoDosen = Array.isArray(course.course_dosens)
+    ? course.course_dosens.some((cd: { dosen_id: string }) => cd.dosen_id === profile.id)
+    : false;
+
   const canManage =
     profile.role === "super_admin" ||
-    (profile.role === "dosen" && course.dosen_id === profile.id);
+    (profile.role === "dosen" && (course.dosen_id === profile.id || isCoDosen));
 
   const [
     { data: materials },
@@ -68,13 +74,10 @@ export default async function CourseDetailPage({
           .order("nim", { ascending: true })
       : Promise.resolve({ data: [] }),
     canManage
-      ? profile.role === "super_admin"
-        ? supabase.from("courses").select("id, code, name, semester").order("code")
-        : supabase
-            .from("courses")
-            .select("id, code, name, semester")
-            .eq("dosen_id", profile.id)
-            .order("code")
+      ? supabase
+          .from("courses")
+          .select("id, code, name, kelas, semester")
+          .order("code")
       : Promise.resolve({ data: [] }),
   ]);
 
@@ -144,7 +147,7 @@ export default async function CourseDetailPage({
       courseSubmissions={courseSubmissions}
       allStudents={(allStudents as Profile[]) || []}
       managedCourses={
-        (managedCourses as Pick<Course, "id" | "code" | "name" | "semester">[]) || []
+        (managedCourses as Pick<Course, "id" | "code" | "name" | "kelas" | "semester">[]) || []
       }
     />
   );

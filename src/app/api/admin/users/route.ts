@@ -40,6 +40,7 @@ export async function POST(request: Request) {
       full_name,
       nim,
       prodi,
+      kelas,
       role,
     }: {
       email: string;
@@ -47,6 +48,7 @@ export async function POST(request: Request) {
       full_name: string;
       nim?: string;
       prodi?: string;
+      kelas?: string;
       role: UserRole;
     } = body;
 
@@ -67,6 +69,7 @@ export async function POST(request: Request) {
     const cleanEmail = email.trim().toLowerCase();
     const cleanProdi = prodi?.trim() || null;
     const cleanNim = role === "mahasiswa" ? nim?.trim() || null : null;
+    const cleanKelas = role === "mahasiswa" ? kelas?.trim() || "Kelas A" : null;
 
     const admin = createAdminClient();
     const { data: created, error: createError } = await admin.auth.admin.createUser({
@@ -77,6 +80,7 @@ export async function POST(request: Request) {
         full_name: full_name.trim(),
         nim: cleanNim,
         prodi: cleanProdi,
+        kelas: cleanKelas,
         role,
       },
     });
@@ -92,6 +96,7 @@ export async function POST(request: Request) {
         full_name: full_name.trim(),
         nim: cleanNim,
         prodi: cleanProdi,
+        kelas: cleanKelas,
         role,
         is_active: true,
       });
@@ -120,6 +125,7 @@ export async function PATCH(request: Request) {
       full_name,
       nim,
       prodi,
+      kelas,
       role,
       is_active,
       password,
@@ -128,6 +134,7 @@ export async function PATCH(request: Request) {
       full_name?: string;
       nim?: string | null;
       prodi?: string | null;
+      kelas?: string | null;
       role?: UserRole;
       is_active?: boolean;
       password?: string;
@@ -166,12 +173,13 @@ export async function PATCH(request: Request) {
     if (typeof is_active === "boolean") {
       authUpdate.ban_duration = is_active ? "none" : "876000h";
     }
-    if (full_name || role || prodi !== undefined || nim !== undefined) {
+    if (full_name || role || prodi !== undefined || nim !== undefined || kelas !== undefined) {
       authUpdate.user_metadata = {
         ...(full_name ? { full_name: full_name.trim() } : {}),
         ...(role ? { role } : {}),
         ...(prodi !== undefined ? { prodi: prodi?.trim() || null } : {}),
         ...(nim !== undefined ? { nim: nim?.trim() || null } : {}),
+        ...(kelas !== undefined ? { kelas: kelas?.trim() || null } : {}),
       };
     }
 
@@ -187,6 +195,7 @@ export async function PATCH(request: Request) {
     if (full_name !== undefined) profileUpdate.full_name = full_name.trim();
     if (nim !== undefined) profileUpdate.nim = nim?.trim() || null;
     if (prodi !== undefined) profileUpdate.prodi = prodi?.trim() || null;
+    if (kelas !== undefined) profileUpdate.kelas = kelas?.trim() || null;
     if (role !== undefined) profileUpdate.role = role;
     if (typeof is_active === "boolean") profileUpdate.is_active = is_active;
 

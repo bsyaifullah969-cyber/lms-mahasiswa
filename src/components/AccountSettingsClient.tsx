@@ -86,6 +86,12 @@ export default function AccountSettingsClient({ profile }: { profile: Profile })
               <p className="font-semibold text-slate-900">{profile.prodi}</p>
             </div>
           )}
+          {profile.kelas && (
+            <div>
+              <p className="text-xs text-slate-500">Kelas</p>
+              <p className="font-semibold text-indigo-700">{profile.kelas}</p>
+            </div>
+          )}
         </div>
       </div>
 
