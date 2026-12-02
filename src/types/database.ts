@@ -72,7 +72,14 @@ export interface Assessment {
   created_at: string;
 }
 
-export type NetDeviceType = "pc" | "switch" | "router" | "server" | "ap";
+export type NetDeviceType =
+  | "pc"
+  | "laptop"
+  | "phone"
+  | "switch"
+  | "router"
+  | "server"
+  | "ap";
 
 export interface NetInterface {
   name: string; // e.g. fa0/0, fa0/1
@@ -81,17 +88,26 @@ export interface NetInterface {
   up: boolean;
 }
 
+export interface DhcpConfig {
+  enabled: boolean;
+  startIp: string;
+  mask: string;
+  gateway: string;
+}
+
 export interface NetNode {
   id: string;
   type: NetDeviceType;
   label: string;
   x: number;
   y: number;
+  ipMode?: "static" | "dhcp";
   ip: string;
   mask: string;
   gateway: string;
   dns?: string;
   interfaces?: NetInterface[]; // khusus router
+  dhcpConfig?: DhcpConfig; // khusus server
 }
 
 export interface NetLink {
