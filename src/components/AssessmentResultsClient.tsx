@@ -28,6 +28,7 @@ import {
   Check,
   Loader2,
   Bot,
+  Trash2,
 } from "lucide-react";
 
 interface Props {
@@ -83,6 +84,34 @@ export default function AssessmentResultsClient({
     return init;
   });
   const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [deletingAttemptId, setDeletingAttemptId] = useState<string | null>(null);
+
+  async function handleDeleteAttempt(attempt: QuizAttempt, studentName: string) {
+    if (
+      !confirm(
+        `Hapus histori pengerjaan Quiz milik "${studentName}"? Semua jawaban & log pada percobaan ini akan dihapus permanen.`
+      )
+    )
+      return;
+
+    setDeletingAttemptId(attempt.id);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("quiz_attempts")
+      .delete()
+      .eq("id", attempt.id);
+
+    setDeletingAttemptId(null);
+    if (error) {
+      alert("Gagal menghapus histori pengerjaan: " + error.message);
+      return;
+    }
+
+    setAttempts((prev) => prev.filter((a) => a.id !== attempt.id));
+    setAnswers((prev) => prev.filter((ans) => ans.attempt_id !== attempt.id));
+    if (expandedId === attempt.id) setExpandedId(null);
+    router.refresh();
+  }
 
   // State Penugasan
   const [submissions, setSubmissions] =
@@ -503,6 +532,22 @@ export default function AssessmentResultsClient({
                             <ChevronUp className="w-4 h-4" />
                           ) : (
                             <ChevronDown className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDeleteAttempt(at, st?.full_name || "Pengguna")
+                          }
+                          disabled={deletingAttemptId === at.id}
+                          className="p-1.5 rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-50 transition cursor-pointer"
+                          title="Hapus histori pengerjaan ini"
+                        >
+                          {deletingAttemptId === at.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-4 h-4" />
                           )}
                         </button>
                       </div>

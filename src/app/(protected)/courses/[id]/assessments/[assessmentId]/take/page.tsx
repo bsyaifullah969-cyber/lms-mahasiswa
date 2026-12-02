@@ -30,8 +30,11 @@ export default async function TakeQuizPage({
   const isTestMode =
     preview === "true" && (profile.role === "dosen" || profile.role === "super_admin");
 
-  // Jika bukan mode testing dosen, cek due date & apakah sudah pernah submit
+  // Jika bukan mode testing dosen, cek apakah ujian sudah dimulai (is_published), due date & batas kesempatan
   if (!isTestMode) {
+    if (!assessment.is_published) {
+      redirect(`/courses/${courseId}`);
+    }
     if (new Date(assessment.due_date) < new Date()) {
       redirect(`/courses/${courseId}`);
     }

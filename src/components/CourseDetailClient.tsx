@@ -112,7 +112,9 @@ export default function CourseDetailClient({
   const [asDueDate, setAsDueDate] = useState("");
   const [asDuration, setAsDuration] = useState("60");
   const [asMaxAttempts, setAsMaxAttempts] = useState("1");
+  const [asPublishNow, setAsPublishNow] = useState(false);
   const [asLoading, setAsLoading] = useState(false);
+  const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
 
   // State Mahasiswa & Excel Import
   const [enrollments, setEnrollments] = useState<Enrollment[]>(initialEnrollments);
@@ -241,7 +243,7 @@ export default function CourseDetailClient({
         due_date: new Date(asDueDate).toISOString(),
         duration_minutes: asType === "quiz" ? Number(asDuration) || 60 : null,
         max_attempts: asType === "quiz" ? Math.max(1, Number(asMaxAttempts) || 1) : 1,
-        is_published: true,
+        is_published: asType === "assignment" ? true : asPublishNow,
         created_by: profile.id,
       })
       .select()
@@ -257,6 +259,34 @@ export default function CourseDetailClient({
     setAsTitle("");
     setAsDesc("");
     setAsDueDate("");
+    setAsPublishNow(false);
+    router.refresh();
+  }
+
+  async function handleTogglePublish(a: Assessment, nextPublished: boolean) {
+    const confirmText = nextPublished
+      ? `Mulai ujian "${a.title}" sekarang? Soal akan langsung tampil dan dapat dikerjakan oleh mahasiswa.`
+      : `Sembunyikan "${a.title}" (jadikan Draft)? Soal tidak akan tampil di halaman mahasiswa.`;
+    if (!confirm(confirmText)) return;
+
+    setTogglingPublishId(a.id);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ is_published: nextPublished })
+      .eq("id", a.id);
+    setTogglingPublishId(null);
+
+    if (error) {
+      alert("Gagal mengubah status ujian: " + error.message);
+      return;
+    }
+
+    setAssessments((prev) =>
+      prev.map((item) =>
+        item.id === a.id ? { ...item, is_published: nextPublished } : item
+      )
+    );
     router.refresh();
   }
 
@@ -916,6 +946,23 @@ export default function CourseDetailClient({
                         className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
                       />
                     </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Status Publikasi Ujian
+                      </label>
+                      <select
+                        value={asPublishNow ? "published" : "draft"}
+                        onChange={(e) => setAsPublishNow(e.target.value === "published")}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                      >
+                        <option value="draft">
+                          Simpan Draft (Belum Dimulai — Soal TIDAK tampil di mahasiswa)
+                        </option>
+                        <option value="published">
+                          Langsung Mulai (Tampil di mahasiswa sekarang)
+                        </option>
+                      </select>
+                    </div>
                   </>
                 )}
                 <div className="md:col-span-2">
@@ -978,6 +1025,19 @@ export default function CourseDetailClient({
                         >
                           {a.type === "quiz" ? "Kuis / Soal" : "Penugasan Upload"}
                         </span>
+                        {canManage && a.type === "quiz" && (
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                              a.is_published
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {a.is_published
+                              ? "Ujian Aktif (Tampil di Mahasiswa)"
+                              : "Draft (Belum Dimulai — Tersembunyi)"}
+                          </span>
+                        )}
                         <span
                           className={`inline-flex items-center gap-1 text-xs font-medium ${
                             isPastDue ? "text-red-600" : "text-slate-500"
@@ -1011,6 +1071,31 @@ export default function CourseDetailClient({
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {a.type === "quiz" ? (
                           <>
+                            {!a.is_published ? (
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePublish(a, true)}
+                                disabled={togglingPublishId === a.id}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shadow-xs"
+                              >
+                                {togglingPublishId === a.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Play className="w-3.5 h-3.5" />
+                                )}
+                                Mulai Ujian
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleTogglePublish(a, false)}
+                                disabled={togglingPublishId === a.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-xs font-semibold cursor-pointer"
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                                Jadikan Draft
+                              </button>
+                            )}
                             <Link
                               href={`/courses/${course.id}/assessments/${a.id}/questions`}
                               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold"

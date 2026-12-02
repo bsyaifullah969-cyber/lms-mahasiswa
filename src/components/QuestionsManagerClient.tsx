@@ -50,6 +50,32 @@ export default function QuestionsManagerClient({
 }: Props) {
   const router = useRouter();
   const [questions, setQuestions] = useState<Question[]>(initialQuestions);
+  const [isPublished, setIsPublished] = useState<boolean>(assessment.is_published);
+  const [togglingPublish, setTogglingPublish] = useState(false);
+
+  async function handleTogglePublish(nextState: boolean) {
+    if (
+      !confirm(
+        nextState
+          ? `Mulai ujian "${assessment.title}" sekarang? Soal akan langsung tampil di halaman mahasiswa.`
+          : `Sembunyikan "${assessment.title}" (jadikan Draft)? Soal tidak akan tampil di mahasiswa.`
+      )
+    )
+      return;
+    setTogglingPublish(true);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ is_published: nextState })
+      .eq("id", assessment.id);
+    setTogglingPublish(false);
+    if (error) {
+      alert("Gagal mengubah status ujian: " + error.message);
+      return;
+    }
+    setIsPublished(nextState);
+    router.refresh();
+  }
 
   // State Form Tambah Soal Manual
   const [type, setType] = useState<QuestionType>("multiple_choice");
@@ -392,8 +418,17 @@ export default function QuestionsManagerClient({
           >
             <ArrowLeft className="w-4 h-4" /> Kembali ke {courseName}
           </Link>
-          <h1 className="text-2xl font-bold text-slate-900">
+          <h1 className="text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
             Kelola Soal: {assessment.title}
+            <span
+              className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                isPublished
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-amber-100 text-amber-800"
+              }`}
+            >
+              {isPublished ? "Ujian Aktif" : "Draft (Tersembunyi)"}
+            </span>
           </h1>
           <p className="text-sm text-slate-500">
             Total {questions.length} soal ({mcqQuestions.length} PG,{" "}
@@ -402,6 +437,30 @@ export default function QuestionsManagerClient({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {!isPublished ? (
+            <button
+              type="button"
+              onClick={() => handleTogglePublish(true)}
+              disabled={togglingPublish}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold shadow-xs cursor-pointer"
+            >
+              {togglingPublish ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Play className="w-4 h-4" />
+              )}
+              Mulai Ujian
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleTogglePublish(false)}
+              disabled={togglingPublish}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-sm font-semibold cursor-pointer"
+            >
+              Sembunyikan (Draft)
+            </button>
+          )}
           <Link
             href={`/courses/${courseId}/assessments/${assessment.id}/take?preview=true`}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold shadow-xs"

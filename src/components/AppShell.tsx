@@ -15,6 +15,7 @@ import {
   Menu,
   X,
   KeyRound,
+  Award,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -39,6 +40,12 @@ export default function AppShell({ profile, children }: AppShellProps) {
       href: "/courses",
       label: "Matakuliah",
       icon: BookOpen,
+      roles: ["super_admin", "dosen", "mahasiswa"],
+    },
+    {
+      href: "/grades",
+      label: "Rekap Nilai",
+      icon: Award,
       roles: ["super_admin", "dosen", "mahasiswa"],
     },
     {
