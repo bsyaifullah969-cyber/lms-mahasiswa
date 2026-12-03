@@ -86,6 +86,7 @@ export default function QuestionsManagerClient({
   const [optC, setOptC] = useState("");
   const [optD, setOptD] = useState("");
   const [correctOption, setCorrectOption] = useState("A");
+  const [referenceAnswer, setReferenceAnswer] = useState("");
   const [loading, setLoading] = useState(false);
 
   // State Import/Export Excel Soal Pilihan Ganda
@@ -103,6 +104,7 @@ export default function QuestionsManagerClient({
   const [editOptC, setEditOptC] = useState("");
   const [editOptD, setEditOptD] = useState("");
   const [editCorrect, setEditCorrect] = useState("A");
+  const [editReferenceAnswer, setEditReferenceAnswer] = useState("");
   const [editSaving, setEditSaving] = useState(false);
 
   const totalPoints = questions.reduce((acc, q) => acc + q.points, 0);
@@ -138,6 +140,7 @@ export default function QuestionsManagerClient({
         question_text: questionText.trim(),
         options,
         correct_option: type === "multiple_choice" ? correctOption : null,
+        reference_answer: type === "essay" ? referenceAnswer.trim() || null : null,
         points: Number(points) || 10,
         order_index: questions.length + 1,
       })
@@ -157,6 +160,7 @@ export default function QuestionsManagerClient({
     setOptC("");
     setOptD("");
     setCorrectOption("A");
+    setReferenceAnswer("");
     router.refresh();
   }
 
@@ -360,6 +364,7 @@ export default function QuestionsManagerClient({
     setEditingId(q.id);
     setEditText(q.question_text);
     setEditPoints(String(q.points));
+    setEditReferenceAnswer(q.reference_answer || "");
     if (q.type === "multiple_choice") {
       const getOpt = (key: string) =>
         (q.options || []).find((o) => o.key.toUpperCase() === key)?.text || "";
@@ -406,6 +411,7 @@ export default function QuestionsManagerClient({
         points: Math.max(1, Number(editPoints) || 10),
         options: updatedOptions,
         correct_option: q.type === "multiple_choice" ? editCorrect : null,
+        reference_answer: q.type === "essay" ? editReferenceAnswer.trim() || null : null,
       })
       .eq("id", q.id)
       .select()
@@ -739,6 +745,25 @@ export default function QuestionsManagerClient({
           </div>
         )}
 
+        {type === "essay" && (
+          <div className="space-y-1.5 bg-purple-50/70 p-4 rounded-xl border border-purple-200">
+            <label className="block text-xs font-semibold text-purple-900">
+              Kunci Jawaban Uraian / Jawaban Referensi Dosen
+            </label>
+            <p className="text-[11px] text-purple-700">
+              Jawaban ini digunakan sebagai acuan utama oleh AI untuk menghitung nilai default
+              otomatis &amp; menampilkan pembahasan setelah mahasiswa selesai mengerjakan.
+            </p>
+            <textarea
+              rows={4}
+              value={referenceAnswer}
+              onChange={(e) => setReferenceAnswer(e.target.value)}
+              placeholder="Tuliskan poin-poin atau jawaban uraian yang benar menurut dosen..."
+              className="w-full px-3.5 py-2 rounded-xl border border-purple-300 text-sm bg-white"
+            />
+          </div>
+        )}
+
         <div className="flex justify-end">
           <button
             type="submit"
@@ -842,6 +867,21 @@ export default function QuestionsManagerClient({
                       </div>
                     )}
 
+                    {q.type === "essay" && (
+                      <div className="space-y-1.5 bg-purple-50/70 p-3.5 rounded-xl border border-purple-200">
+                        <label className="block text-xs font-semibold text-purple-900">
+                          Kunci Jawaban Uraian / Jawaban Referensi Dosen
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={editReferenceAnswer}
+                          onChange={(e) => setEditReferenceAnswer(e.target.value)}
+                          placeholder="Tuliskan jawaban uraian referensi dosen..."
+                          className="w-full px-3 py-2 rounded-xl border border-purple-300 text-sm bg-white"
+                        />
+                      </div>
+                    )}
+
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
@@ -940,6 +980,16 @@ export default function QuestionsManagerClient({
                             </div>
                           );
                         })}
+                      </div>
+                    )}
+                    {q.type === "essay" && q.reference_answer && (
+                      <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200 text-xs text-purple-950 space-y-1">
+                        <p className="font-bold text-purple-900">
+                          Kunci Jawaban Uraian Dosen (Acuan AI):
+                        </p>
+                        <p className="whitespace-pre-wrap text-slate-700">
+                          {q.reference_answer}
+                        </p>
                       </div>
                     )}
                   </>

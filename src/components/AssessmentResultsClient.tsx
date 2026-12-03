@@ -838,7 +838,8 @@ export default function AssessmentResultsClient({
                                       q.question_text,
                                       ans?.essay_answer,
                                       q.points,
-                                      ai
+                                      ai,
+                                      q.reference_answer
                                     );
                                     const aiStyle =
                                       ai.level === "high"
@@ -850,8 +851,20 @@ export default function AssessmentResultsClient({
                                     return (
                                       <div className="space-y-2.5">
                                         <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 whitespace-pre-wrap">
+                                          <p className="text-[10px] font-bold uppercase text-slate-500 mb-1">
+                                            Jawaban Mahasiswa:
+                                          </p>
                                           {ans?.essay_answer || "(Tidak dijawab)"}
                                         </div>
+
+                                        {q.reference_answer && (
+                                          <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-950 whitespace-pre-wrap">
+                                            <p className="text-[10px] font-bold uppercase text-emerald-700 mb-1">
+                                              Kunci Jawaban Uraian Dosen (Acuan AI):
+                                            </p>
+                                            {q.reference_answer}
+                                          </div>
+                                        )}
 
                                         {/* Panel Deteksi AI untuk Jawaban Uraian */}
                                         {ans?.essay_answer && (

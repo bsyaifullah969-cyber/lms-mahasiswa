@@ -3,6 +3,11 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import {
+  detectAiEssay,
+  recommendEssayGrade,
+  generateAiExplanation,
+} from "@/lib/aiDetector";
 import type {
   ActivityLogEntry,
   Assessment,
@@ -22,6 +27,7 @@ import {
   Maximize2,
   Send,
   ShieldAlert,
+  Sparkles,
 } from "lucide-react";
 
 interface Props {
@@ -114,6 +120,8 @@ export default function QuizTakerClient({
 
   const [resultSummary, setResultSummary] = useState<{
     autoScore: number;
+    manualScore: number;
+    totalScore: number;
     maxScore: number;
     hasEssay: boolean;
   } | null>(null);
@@ -378,6 +386,19 @@ export default function QuizTakerClient({
     const val = answersRef.current[q.id] || "";
     const supabase = createClient();
 
+    let essayDefaultPts = 0;
+    if (q.type === "essay") {
+      const aiDet = detectAiEssay(val);
+      const aiGrade = recommendEssayGrade(
+        q.question_text,
+        val,
+        q.points,
+        aiDet,
+        q.reference_answer
+      );
+      essayDefaultPts = aiGrade.recommendedScore;
+    }
+
     const row: {
       attempt_id: string;
       question_id: string;
@@ -401,7 +422,7 @@ export default function QuizTakerClient({
             selected_option: null,
             essay_answer: val || null,
             is_correct: null,
-            points_awarded: 0,
+            points_awarded: essayDefaultPts,
           };
 
     await supabase.from("quiz_answers").upsert(row, { onConflict: "attempt_id,question_id" });
@@ -422,6 +443,7 @@ export default function QuizTakerClient({
 
     const supabase = createClient();
     let autoScore = 0;
+    let manualScore = 0;
     let hasEssay = false;
     const maxScore = orderedQuestions.reduce((sum, q) => sum + q.points, 0);
 
@@ -441,16 +463,27 @@ export default function QuizTakerClient({
         };
       } else {
         hasEssay = true;
+        const aiDet = detectAiEssay(val);
+        const aiGrade = recommendEssayGrade(
+          q.question_text,
+          val,
+          q.points,
+          aiDet,
+          q.reference_answer
+        );
+        manualScore += aiGrade.recommendedScore;
         return {
           attempt_id: attemptIdRef.current!,
           question_id: q.id,
           selected_option: null,
           essay_answer: val || null,
           is_correct: null,
-          points_awarded: 0,
+          points_awarded: aiGrade.recommendedScore,
         };
       }
     });
+
+    const totalScore = autoScore + manualScore;
 
     if (answerRows.length > 0) {
       const { error: ansErr } = await supabase
@@ -478,7 +511,8 @@ export default function QuizTakerClient({
         status: "submitted",
         submitted_at: new Date().toISOString(),
         auto_score: autoScore,
-        total_score: autoScore,
+        manual_score: manualScore,
+        total_score: totalScore,
         max_score: maxScore,
         tab_switch_count: switchCountRef.current,
         total_away_seconds: awaySecondsRef.current,
@@ -500,7 +534,7 @@ export default function QuizTakerClient({
 
     setTotalAwaySeconds(awaySecondsRef.current);
     setSubmitted(true);
-    setResultSummary({ autoScore, maxScore, hasEssay });
+    setResultSummary({ autoScore, manualScore, totalScore, maxScore, hasEssay });
   }, [orderedQuestions, setFullscreenGrace, submitted, submitting]);
 
   // Pindah ke nomor soal yang sudah dikerjakan untuk KOREKSI (jika sisa waktunya > 0)
@@ -720,81 +754,197 @@ export default function QuizTakerClient({
     );
   }
 
-  // Tampilan Setelah Submit
+  // Tampilan Setelah Submit (Nilai Default AI + Kunci Jawaban & Pembahasan AI)
   if (submitted && resultSummary) {
     return (
-      <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 p-8 shadow-xs space-y-6 text-center">
-        <div className="w-16 h-16 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
-          <CheckCircle2 className="w-9 h-9" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            {isTestMode ? "Testing Soal Selesai!" : "Jawaban Berhasil Dikumpulkan!"}
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">{assessment.title}</p>
-        </div>
+      <div className="max-w-3xl mx-auto space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs space-y-6 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-9 h-9" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">
+              {isTestMode ? "Testing Soal Selesai!" : "Jawaban Berhasil Dikumpulkan!"}
+            </h1>
+            <p className="text-sm text-slate-500 mt-1">{assessment.title}</p>
+          </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
-          <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-100">
-            <p className="text-xs font-medium text-indigo-700">Nilai Pilihan Ganda (Otomatis)</p>
-            <p className="text-3xl font-bold text-indigo-900 mt-1">
-              {resultSummary.autoScore}{" "}
-              <span className="text-sm font-normal text-indigo-600">
-                / {resultSummary.maxScore}
-              </span>
-            </p>
-            {resultSummary.hasEssay && (
-              <p className="text-xs text-indigo-700 mt-1">
-                * Nilai soal Essay akan ditambahkan setelah dikoreksi dosen.
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+            <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-100">
+              <p className="text-xs font-medium text-indigo-700 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                Total Nilai {resultSummary.hasEssay ? "(Termasuk Nilai Default AI)" : "(Otomatis)"}
               </p>
+              <p className="text-3xl font-bold text-indigo-900 mt-1">
+                {resultSummary.totalScore}{" "}
+                <span className="text-sm font-normal text-indigo-600">
+                  / {resultSummary.maxScore}
+                </span>
+              </p>
+              {resultSummary.hasEssay ? (
+                <div className="text-xs text-indigo-700 mt-1.5 space-y-0.5">
+                  <p>
+                    Pilihan Ganda: <strong>{resultSummary.autoScore}</strong> · Essay (Nilai Default AI):{" "}
+                    <strong>{resultSummary.manualScore}</strong>
+                  </p>
+                  <p className="text-[11px] opacity-85">
+                    * Nilai uraian dinilai otomatis oleh AI mengacu pada kunci jawaban dosen dan masih dapat disesuaikan dosen bila diperlukan.
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-indigo-700 mt-1">
+                  Nilai dihitung otomatis berdasarkan kunci jawaban Pilihan Ganda.
+                </p>
+              )}
+            </div>
+
+            <div
+              className={`p-4 rounded-xl border ${
+                tabSwitchCount > 0
+                  ? "bg-red-50 border-red-200"
+                  : "bg-emerald-50 border-emerald-200"
+              }`}
+            >
+              <p
+                className={`text-xs font-medium ${
+                  tabSwitchCount > 0 ? "text-red-700" : "text-emerald-700"
+                }`}
+              >
+                Deteksi Pelanggaran (Tab / Split-Screen)
+              </p>
+              <p
+                className={`text-3xl font-bold mt-1 ${
+                  tabSwitchCount > 0 ? "text-red-900" : "text-emerald-900"
+                }`}
+              >
+                {tabSwitchCount}x{" "}
+                <span className="text-sm font-normal">({totalAwaySeconds} detik)</span>
+              </p>
+              <p className="text-xs text-slate-600 mt-1">
+                {totalAwaySeconds > 0
+                  ? `Estimasi penalti: -${totalAwaySeconds * 5} poin (menunggu approval dosen).`
+                  : "Tidak ada pelanggaran perpindahan halaman / split-screen."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap justify-center gap-3 pt-1">
+            <Link
+              href={`/courses/${courseId}`}
+              className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
+            >
+              Kembali ke Matakuliah
+            </Link>
+            {isTestMode && (
+              <Link
+                href={`/courses/${courseId}/assessments/${assessment.id}/results`}
+                className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold"
+              >
+                Lihat di Histori Pengerjaan
+              </Link>
             )}
           </div>
-
-          <div
-            className={`p-4 rounded-xl border ${
-              tabSwitchCount > 0
-                ? "bg-red-50 border-red-200"
-                : "bg-emerald-50 border-emerald-200"
-            }`}
-          >
-            <p
-              className={`text-xs font-medium ${
-                tabSwitchCount > 0 ? "text-red-700" : "text-emerald-700"
-              }`}
-            >
-              Deteksi Pelanggaran (Tab / Split-Screen)
-            </p>
-            <p
-              className={`text-3xl font-bold mt-1 ${
-                tabSwitchCount > 0 ? "text-red-900" : "text-emerald-900"
-              }`}
-            >
-              {tabSwitchCount}x{" "}
-              <span className="text-sm font-normal">({totalAwaySeconds} detik)</span>
-            </p>
-            <p className="text-xs text-slate-600 mt-1">
-              {totalAwaySeconds > 0
-                ? `Estimasi penalti: -${totalAwaySeconds * 5} poin (menunggu approval dosen).`
-                : "Tidak ada pelanggaran perpindahan halaman / split-screen."}
-            </p>
-          </div>
         </div>
 
-        <div className="flex flex-wrap justify-center gap-3 pt-2">
-          <Link
-            href={`/courses/${courseId}`}
-            className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
-          >
-            Kembali ke Matakuliah
-          </Link>
-          {isTestMode && (
-            <Link
-              href={`/courses/${courseId}/assessments/${assessment.id}/results`}
-              className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-semibold"
-            >
-              Lihat di Histori Pengerjaan
-            </Link>
-          )}
+        {/* Review Jawaban, Kunci Jawaban & Pembahasan AI */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-indigo-600" />
+                Jawaban &amp; Pembahasan Soal (AI)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tinjau jawaban Anda, kunci jawaban referensi, serta pembahasan otomatis dari AI untuk setiap soal.
+              </p>
+            </div>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 shrink-0">
+              {orderedQuestions.length} Soal
+            </span>
+          </div>
+
+          <div className="space-y-4">
+            {orderedQuestions.map((q, idx) => {
+              const studentAns = answers[q.id] || "";
+              const exp = generateAiExplanation(q, studentAns);
+              const chosenOpt =
+                q.type === "multiple_choice"
+                  ? (q.options || []).find(
+                      (o) => o.key.toUpperCase() === studentAns.toUpperCase()
+                    )
+                  : null;
+              const studentDisplay =
+                q.type === "multiple_choice"
+                  ? chosenOpt
+                    ? `${chosenOpt.key}. ${chosenOpt.text}`
+                    : studentAns || "(Tidak dijawab)"
+                  : studentAns || "(Tidak dijawab)";
+
+              return (
+                <div
+                  key={q.id}
+                  className="rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/40"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-lg bg-slate-800 text-white text-xs font-bold">
+                        Soal #{idx + 1}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                          q.type === "multiple_choice"
+                            ? "bg-indigo-50 text-indigo-700"
+                            : "bg-purple-50 text-purple-700"
+                        }`}
+                      >
+                        {q.type === "multiple_choice" ? "Pilihan Ganda" : "Essay (Uraian)"}
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                        exp.isCorrect
+                          ? "bg-emerald-100 text-emerald-800"
+                          : exp.pointsAwarded > 0
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-red-100 text-red-800"
+                      }`}
+                    >
+                      +{exp.pointsAwarded} / {q.points} poin
+                    </span>
+                  </div>
+
+                  <p className="text-sm font-semibold text-slate-900 whitespace-pre-wrap">
+                    {q.question_text}
+                  </p>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1">
+                      <p className="font-bold text-slate-500 uppercase tracking-wide text-[10px]">
+                        Jawaban Anda
+                      </p>
+                      <p className="text-slate-800 whitespace-pre-wrap">{studentDisplay}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+                      <p className="font-bold text-emerald-700 uppercase tracking-wide text-[10px]">
+                        Kunci Jawaban {q.type === "essay" ? "(Referensi Dosen)" : ""}
+                      </p>
+                      <p className="text-emerald-950 whitespace-pre-wrap">
+                        {exp.correctAnswerDisplay}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs text-indigo-950 space-y-1">
+                    <p className="font-bold text-indigo-800 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                      Pembahasan AI
+                    </p>
+                    <p className="leading-relaxed whitespace-pre-wrap">{exp.summary}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     );

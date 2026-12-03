@@ -164,6 +164,7 @@ export interface Question {
   question_text: string;
   options: QuestionOption[];
   correct_option: string | null;
+  reference_answer?: string | null;
   points: number;
   order_index: number;
   created_at: string;
