@@ -18,6 +18,7 @@ import {
   Clock,
   EyeOff,
   Loader2,
+  Lock,
   Maximize2,
   Send,
   ShieldAlert,
@@ -61,6 +62,14 @@ export default function QuizTakerClient({
   const mcSeconds = Math.max(10, assessment.mc_seconds ?? 60);
   const essaySeconds = Math.max(15, assessment.essay_seconds ?? 180);
 
+  const getQuestionTimeLimit = useCallback(
+    (q: Question | undefined) => {
+      if (!q) return mcSeconds;
+      return q.type === "essay" ? essaySeconds : mcSeconds;
+    },
+    [essaySeconds, mcSeconds]
+  );
+
   const [orderedQuestions, setOrderedQuestions] = useState<Question[]>(() =>
     shuffleQuestionsForStudent(
       questions,
@@ -68,7 +77,19 @@ export default function QuizTakerClient({
     )
   );
   const [currentIndex, setCurrentIndex] = useState<number>(0);
+  // Lacak soal mana saja yang sudah pernah dibuka/dikerjakan (untuk tombol koreksi di kanan)
+  const [visitedIndices, setVisitedIndices] = useState<number[]>([0]);
+  // Lacak sisa waktu per soal (key: question.id -> sisa detik) agar mahasiswa bisa koreksi jika waktu soalnya masih tersisa
+  const [questionTimers, setQuestionTimers] = useState<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    questions.forEach((q) => {
+      map[q.id] = q.type === "essay" ? essaySeconds : mcSeconds;
+    });
+    return map;
+  });
+
   const [savingStep, setSavingStep] = useState<boolean>(false);
+  const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
 
   const [attemptId, setAttemptId] = useState<string | null>(existingAttempt?.id || null);
   const [started, setStarted] = useState<boolean>(!!existingAttempt);
@@ -97,23 +118,14 @@ export default function QuizTakerClient({
     hasEssay: boolean;
   } | null>(null);
 
-  // Timer Total Ujian + Timer per Soal (PG vs Essay)
+  // Timer Total Ujian
   const durationSec = (assessment.duration_minutes || 60) * 60;
   const [secondsLeft, setSecondsLeft] = useState<number>(durationSec);
 
-  const getQuestionTimeLimit = useCallback(
-    (q: Question | undefined) => {
-      if (!q) return mcSeconds;
-      return q.type === "essay" ? essaySeconds : mcSeconds;
-    },
-    [essaySeconds, mcSeconds]
-  );
-
-  const [questionSecondsLeft, setQuestionSecondsLeft] = useState<number>(() =>
-    getQuestionTimeLimit(orderedQuestions[0])
-  );
-
+  // Refs untuk anti-cheat & mencegah false-positive saat transisi/pop-up fullscreen
   const leftAtRef = useRef<number | null>(null);
+  const graceUntilRef = useRef<number>(0);
+  const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const logsRef = useRef<ActivityLogEntry[]>(activityLogs);
   const switchCountRef = useRef<number>(tabSwitchCount);
   const awaySecondsRef = useRef<number>(totalAwaySeconds);
@@ -136,6 +148,18 @@ export default function QuizTakerClient({
     answersRef.current = answers;
   }, [answers]);
 
+  const setFullscreenGrace = useCallback((ms = 2500) => {
+    graceUntilRef.current = Date.now() + ms;
+    if (blurTimeoutRef.current) {
+      clearTimeout(blurTimeoutRef.current);
+      blurTimeoutRef.current = null;
+    }
+  }, []);
+
+  const isInGracePeriod = useCallback(() => {
+    return Date.now() < graceUntilRef.current;
+  }, []);
+
   const syncLogsToDb = useCallback(
     async (newCount: number, newAwaySecs: number, newLogs: ActivityLogEntry[]) => {
       if (!attemptIdRef.current) return;
@@ -157,6 +181,7 @@ export default function QuizTakerClient({
       eventType: "tab_hidden" | "window_blur" | "split_screen" | "fullscreen_exit",
       detail: string
     ) => {
+      if (isInGracePeriod()) return;
       if (leftAtRef.current !== null) return;
       leftAtRef.current = Date.now();
 
@@ -177,7 +202,7 @@ export default function QuizTakerClient({
       );
       syncLogsToDb(nextCount, awaySecondsRef.current, nextLogs);
     },
-    [syncLogsToDb]
+    [isInGracePeriod, syncLogsToDb]
   );
 
   const recordViolationEnd = useCallback(() => {
@@ -203,6 +228,9 @@ export default function QuizTakerClient({
 
   const checkScreenIntegrity = useCallback(() => {
     if (typeof window === "undefined") return;
+    // Jangan catat pelanggaran selama masa transisi / pop-up fullscreen
+    if (isInGracePeriod()) return;
+
     const isDesktop = window.screen.availWidth >= 900;
     if (!isDesktop) {
       setSplitScreenBlocked(false);
@@ -236,9 +264,12 @@ export default function QuizTakerClient({
         recordViolationEnd();
       }
     }
-  }, [recordViolationEnd, recordViolationStart]);
+  }, [isInGracePeriod, recordViolationEnd, recordViolationStart]);
 
   async function enterFullscreen() {
+    // Beri masa tenggang 2.5 detik agar pop-up / transisi fullscreen tidak memicu pelanggaran palsu
+    setFullscreenGrace(2500);
+    setSplitScreenBlocked(false);
     try {
       if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
@@ -246,26 +277,58 @@ export default function QuizTakerClient({
     } catch {
       // ignore
     }
-    setTimeout(checkScreenIntegrity, 250);
+    recordViolationEnd();
   }
 
   useEffect(() => {
     if (!started || submitted) return;
 
     const handleVisibilityChange = () => {
+      if (isInGracePeriod()) return;
       if (document.hidden) {
         recordViolationStart("tab_hidden", "Berpindah tab atau meminimalkan browser");
       } else {
         checkScreenIntegrity();
       }
     };
-    const handleWindowBlur = () =>
-      recordViolationStart(
-        "window_blur",
-        "Fokus jendela berpindah ke jendela/aplikasi lain"
-      );
-    const handleWindowFocus = () => checkScreenIntegrity();
-    const handleResizeOrFullscreen = () => checkScreenIntegrity();
+
+    const handleWindowBlur = () => {
+      // Delay 350ms + cek grace period agar pop-up izin/notifikasi fullscreen browser tidak memicu false-positive
+      if (isInGracePeriod()) return;
+      if (blurTimeoutRef.current) clearTimeout(blurTimeoutRef.current);
+      blurTimeoutRef.current = setTimeout(() => {
+        if (isInGracePeriod()) return;
+        if (!document.hasFocus() && !document.hidden) {
+          recordViolationStart(
+            "window_blur",
+            "Fokus jendela berpindah ke jendela/aplikasi lain"
+          );
+        }
+      }, 350);
+    };
+
+    const handleWindowFocus = () => {
+      if (blurTimeoutRef.current) {
+        clearTimeout(blurTimeoutRef.current);
+        blurTimeoutRef.current = null;
+      }
+      if (!isInGracePeriod()) {
+        checkScreenIntegrity();
+      }
+    };
+
+    const handleResizeOrFullscreen = () => {
+      if (document.fullscreenElement) {
+        // Baru masuk fullscreen -> beri grace 1.5 detik & hentikan pelanggaran
+        setFullscreenGrace(1500);
+        setSplitScreenBlocked(false);
+        recordViolationEnd();
+        return;
+      }
+      if (!isInGracePeriod()) {
+        checkScreenIntegrity();
+      }
+    };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("blur", handleWindowBlur);
@@ -274,7 +337,6 @@ export default function QuizTakerClient({
     document.addEventListener("fullscreenchange", handleResizeOrFullscreen);
 
     const screenInterval = setInterval(checkScreenIntegrity, 2000);
-    const initTimer = setTimeout(checkScreenIntegrity, 600);
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -283,9 +345,17 @@ export default function QuizTakerClient({
       window.removeEventListener("resize", handleResizeOrFullscreen);
       document.removeEventListener("fullscreenchange", handleResizeOrFullscreen);
       clearInterval(screenInterval);
-      clearTimeout(initTimer);
+      if (blurTimeoutRef.current) clearTimeout(blurTimeoutRef.current);
     };
-  }, [started, submitted, checkScreenIntegrity, recordViolationStart]);
+  }, [
+    started,
+    submitted,
+    checkScreenIntegrity,
+    isInGracePeriod,
+    recordViolationEnd,
+    recordViolationStart,
+    setFullscreenGrace,
+  ]);
 
   function handleBlockedPaste(questionNumber: number) {
     setPasteAlert(
@@ -302,7 +372,7 @@ export default function QuizTakerClient({
     syncLogsToDb(switchCountRef.current, awaySecondsRef.current, nextLogs);
   }
 
-  // Simpan jawaban 1 soal saat klik Next atau timer soal habis
+  // Simpan jawaban 1 soal saat klik Next atau pindah nomor koreksi
   const saveSingleAnswer = useCallback(async (q: Question) => {
     if (!attemptIdRef.current) return;
     const val = answersRef.current[q.id] || "";
@@ -340,7 +410,9 @@ export default function QuizTakerClient({
   // Submit seluruh kuis
   const handleSubmitQuiz = useCallback(async () => {
     if (!attemptIdRef.current || submitting || submitted) return;
+    setShowSubmitModal(false);
     setSubmitting(true);
+    setFullscreenGrace(3000);
 
     if (leftAtRef.current !== null) {
       const extraSecs = Math.max(1, Math.round((Date.now() - leftAtRef.current) / 1000));
@@ -429,38 +501,101 @@ export default function QuizTakerClient({
     setTotalAwaySeconds(awaySecondsRef.current);
     setSubmitted(true);
     setResultSummary({ autoScore, maxScore, hasEssay });
-  }, [orderedQuestions, submitted, submitting]);
+  }, [orderedQuestions, setFullscreenGrace, submitted, submitting]);
 
-  // Tombol NEXT: simpan jawaban soal ini & lanjut ke soal berikutnya
-  const handleNextQuestion = useCallback(async () => {
-    const currQ = orderedQuestions[currentIndex];
-    if (!currQ || savingStep || submitting || submitted) return;
+  // Pindah ke nomor soal yang sudah dikerjakan untuk KOREKSI (jika sisa waktunya > 0)
+  const handleJumpToQuestion = useCallback(
+    async (targetIdx: number) => {
+      if (targetIdx === currentIndex || savingStep || submitting || submitted) return;
+      const targetQ = orderedQuestions[targetIdx];
+      if (!targetQ) return;
 
-    setSavingStep(true);
-    await saveSingleAnswer(currQ);
-    setSavingStep(false);
+      const remaining = questionTimers[targetQ.id] ?? getQuestionTimeLimit(targetQ);
+      if (remaining <= 0) return;
+      if (!visitedIndices.includes(targetIdx)) return;
 
-    if (currentIndex + 1 < orderedQuestions.length) {
-      const nextIdx = currentIndex + 1;
-      setCurrentIndex(nextIdx);
-      setQuestionSecondsLeft(getQuestionTimeLimit(orderedQuestions[nextIdx]));
-    } else {
-      await handleSubmitQuiz();
-    }
-  }, [
-    currentIndex,
-    getQuestionTimeLimit,
-    handleSubmitQuiz,
-    orderedQuestions,
-    saveSingleAnswer,
-    savingStep,
-    submitted,
-    submitting,
-  ]);
+      const currQ = orderedQuestions[currentIndex];
+      if (currQ) {
+        setSavingStep(true);
+        await saveSingleAnswer(currQ);
+        setSavingStep(false);
+      }
+
+      setCurrentIndex(targetIdx);
+    },
+    [
+      currentIndex,
+      getQuestionTimeLimit,
+      orderedQuestions,
+      questionTimers,
+      saveSingleAnswer,
+      savingStep,
+      submitted,
+      submitting,
+      visitedIndices,
+    ]
+  );
+
+  // Tombol NEXT: simpan jawaban soal ini & lanjut ke soal berikutnya yang masih punya waktu
+  const handleNextQuestion = useCallback(
+    async (fromTimeout = false) => {
+      const currQ = orderedQuestions[currentIndex];
+      if (!currQ || savingStep || submitting || submitted) return;
+
+      setSavingStep(true);
+      await saveSingleAnswer(currQ);
+      setSavingStep(false);
+
+      // Cari soal berikutnya yang belum habis waktunya
+      let nextIdx = -1;
+      for (let i = currentIndex + 1; i < orderedQuestions.length; i++) {
+        const rem = questionTimers[orderedQuestions[i].id] ?? getQuestionTimeLimit(orderedQuestions[i]);
+        if (rem > 0) {
+          nextIdx = i;
+          break;
+        }
+      }
+
+      if (nextIdx !== -1) {
+        setVisitedIndices((prev) => (prev.includes(nextIdx) ? prev : [...prev, nextIdx]));
+        setCurrentIndex(nextIdx);
+      } else if (fromTimeout) {
+        // Jika waktu soal terakhir habis, cari soal lain yang sudah dikunjungi & masih punya waktu, atau submit otomatis
+        const anyLeft = orderedQuestions.findIndex(
+          (q, idx) =>
+            idx !== currentIndex &&
+            visitedIndices.includes(idx) &&
+            (questionTimers[q.id] ?? 0) > 0
+        );
+        if (anyLeft !== -1) {
+          setCurrentIndex(anyLeft);
+        } else {
+          await handleSubmitQuiz();
+        }
+      } else {
+        // Di soal terakhir dan klik tombol selesai -> buka modal konfirmasi (tanpa window.confirm!)
+        setShowSubmitModal(true);
+      }
+    },
+    [
+      currentIndex,
+      getQuestionTimeLimit,
+      handleSubmitQuiz,
+      orderedQuestions,
+      questionTimers,
+      saveSingleAnswer,
+      savingStep,
+      submitted,
+      submitting,
+      visitedIndices,
+    ]
+  );
 
   // Mulai mengerjakan soal
   async function handleStartQuiz() {
     setStarting(true);
+    // Beri masa tenggang 3 detik saat masuk fullscreen pertama kali agar pop-up fullscreen tidak terdeteksi pindah tab!
+    setFullscreenGrace(3000);
 
     try {
       if (
@@ -503,19 +638,25 @@ export default function QuizTakerClient({
       return;
     }
 
-    // Acak soal secara unik menggunakan ID attempt + ID mahasiswa
     const shuffled = shuffleQuestionsForStudent(
       questions,
       `${profile.id}_${assessment.id}_${data.id}`
     );
     setOrderedQuestions(shuffled);
     setCurrentIndex(0);
-    setQuestionSecondsLeft(getQuestionTimeLimit(shuffled[0]));
+    setVisitedIndices([0]);
+
+    const timersMap: Record<string, number> = {};
+    shuffled.forEach((q) => {
+      timersMap[q.id] = getQuestionTimeLimit(q);
+    });
+    setQuestionTimers(timersMap);
 
     setAttemptId(data.id);
     attemptIdRef.current = data.id;
     setActivityLogs(initialLog);
     logsRef.current = initialLog;
+    setFullscreenGrace(2500);
     setStarted(true);
   }
 
@@ -535,26 +676,33 @@ export default function QuizTakerClient({
     return () => clearInterval(interval);
   }, [started, submitted, handleSubmitQuiz]);
 
-  // Countdown Timer per Soal (PG vs Essay) -> otomatis simpan & lanjut saat 0
+  // Countdown Timer per Soal (berjalan hanya untuk soal yang sedang aktif)
+  const activeQuestionId = orderedQuestions[currentIndex]?.id;
   useEffect(() => {
-    if (!started || submitted) return;
+    if (!started || submitted || !activeQuestionId) return;
     const interval = setInterval(() => {
-      setQuestionSecondsLeft((prev) => {
-        if (prev <= 1) {
+      setQuestionTimers((prev) => {
+        const curr = prev[activeQuestionId] ?? mcSeconds;
+        if (curr <= 1) {
           clearInterval(interval);
-          handleNextQuestion();
-          return 0;
+          setTimeout(() => handleNextQuestion(true), 0);
+          return { ...prev, [activeQuestionId]: 0 };
         }
-        return prev - 1;
+        return { ...prev, [activeQuestionId]: curr - 1 };
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [started, submitted, currentIndex, handleNextQuestion]);
+  }, [started, submitted, activeQuestionId, mcSeconds, handleNextQuestion]);
+
+  const currentQuestion = orderedQuestions[currentIndex];
+  const currentQSeconds = currentQuestion
+    ? questionTimers[currentQuestion.id] ?? getQuestionTimeLimit(currentQuestion)
+    : 0;
 
   const totalMins = Math.floor(secondsLeft / 60);
   const totalSecs = secondsLeft % 60;
-  const qMins = Math.floor(questionSecondsLeft / 60);
-  const qSecs = questionSecondsLeft % 60;
+  const qMins = Math.floor(currentQSeconds / 60);
+  const qSecs = currentQSeconds % 60;
 
   if (questions.length === 0) {
     return (
@@ -669,8 +817,8 @@ export default function QuizTakerClient({
             <div>
               <p className="font-bold">Mode Testing Dosen (Simulasi Role Mahasiswa)</p>
               <p className="text-xs mt-0.5">
-                Soal akan diacak satu per satu dengan timer per soal PG ({mcSeconds} dtk) &amp;
-                Essay ({essaySeconds} dtk), Mode Layar Penuh, dan anti split-screen.
+                Soal diacak satu per satu dengan timer PG ({mcSeconds} dtk) &amp; Essay (
+                {essaySeconds} dtk), tombol koreksi nomor soal di kanan, dan Mode Layar Penuh.
               </p>
             </div>
           </div>
@@ -705,12 +853,12 @@ export default function QuizTakerClient({
             </p>
             <ul className="list-disc pl-4 space-y-1">
               <li>
-                Soal ditampilkan <strong>satu per satu secara acak</strong>. Klik tombol{" "}
-                <strong>Next</strong> untuk menyimpan jawaban dan melanjutkan ke soal berikutnya.
+                Soal ditampilkan <strong>satu per satu secara acak</strong>. Klik{" "}
+                <strong>Simpan &amp; Next</strong> untuk lanjut ke soal berikutnya.
               </li>
               <li>
-                Jika waktu per soal habis, jawaban otomatis tersimpan dan sistem langsung berpindah
-                ke soal berikutnya.
+                Anda dapat <strong>mengoreksi kembali soal yang sudah dikerjakan</strong> lewat
+                panel nomor soal di sisi kanan selama sisa waktu soal tersebut masih tersedia.
               </li>
               <li>
                 Wajib <strong>Mode Layar Penuh</strong> (anti split-screen). Pelanggaran dicatat{" "}
@@ -736,13 +884,15 @@ export default function QuizTakerClient({
     );
   }
 
-  const currentQuestion = orderedQuestions[currentIndex];
   const isLastQuestion = currentIndex === orderedQuestions.length - 1;
+  const answeredCount = orderedQuestions.filter(
+    (q) => (answers[q.id] || "").trim().length > 0
+  ).length;
   const progressPct = Math.round(((currentIndex + 1) / orderedQuestions.length) * 100);
 
-  // Tampilan Pengerjaan Soal SATU PER SATU
+  // Tampilan Pengerjaan Soal SATU PER SATU + PANEL NOMOR SOAL KOREKSI DI SISI KANAN
   return (
-    <div className="max-w-3xl mx-auto space-y-5 relative">
+    <div className="max-w-5xl mx-auto space-y-4 relative">
       {/* OVERLAY PEMBLOKIR SPLIT-SCREEN / KELUAR FULLSCREEN */}
       {splitScreenBlocked && (
         <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6">
@@ -766,6 +916,42 @@ export default function QuizTakerClient({
               <Maximize2 className="w-4 h-4" />
               Kembali ke Mode Layar Penuh
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KONFIRMASI KUMPULKAN UJIAN (In-page, tidak memicu window.blur!) */}
+      {showSubmitModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-lg font-bold text-slate-900">Kumpulkan Jawaban Ujian?</h3>
+            <p className="text-sm text-slate-600">
+              Anda telah menjawab <strong>{answeredCount}</strong> dari{" "}
+              <strong>{orderedQuestions.length}</strong> soal. Jika masih ada waktu tersisa,
+              Anda dapat membatalkan dan mengoreksi soal melalui tombol nomor di sisi kanan.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowSubmitModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Koreksi Dulu
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitQuiz}
+                disabled={submitting}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {submitting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                Ya, Kumpulkan Sekarang
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -796,10 +982,9 @@ export default function QuizTakerClient({
               {tabSwitchCount}x ({totalAwaySeconds} dtk)
             </div>
 
-            {/* Timer Per Soal */}
             <div
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold font-mono ${
-                questionSecondsLeft <= 15
+                currentQSeconds <= 15
                   ? "bg-red-600 text-white animate-pulse"
                   : "bg-amber-100 text-amber-900"
               }`}
@@ -809,7 +994,6 @@ export default function QuizTakerClient({
               Soal: {String(qMins).padStart(2, "0")}:{String(qSecs).padStart(2, "0")}
             </div>
 
-            {/* Timer Total */}
             <div
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold font-mono bg-indigo-50 text-indigo-700"
               title="Sisa waktu total ujian"
@@ -819,7 +1003,6 @@ export default function QuizTakerClient({
           </div>
         </div>
 
-        {/* Progress Bar */}
         <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
           <div
             className="h-full bg-indigo-600 transition-all duration-300"
@@ -851,131 +1034,222 @@ export default function QuizTakerClient({
         </div>
       )}
 
-      {/* KARTU SOAL TUNGGAL */}
-      {currentQuestion && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4 select-none">
-          <div className="flex items-center justify-between">
-            <span className="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">
-              Soal {currentIndex + 1} dari {orderedQuestions.length}
-            </span>
-            <span className="text-xs text-slate-500">
-              {currentQuestion.type === "multiple_choice"
-                ? "Pilihan Ganda"
-                : "Essay (Uraian)"}{" "}
-              · {currentQuestion.points} poin
-            </span>
-          </div>
+      {/* GRID 2 KOLOM: KIRI SOAL TUNGGAL, KANAN NAVIGASI NOMOR SOAL UNTUK KOREKSI */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-5 items-start">
+        {/* KOLOM KIRI: KARTU SOAL TUNGGAL */}
+        <div className="lg:col-span-3">
+          {currentQuestion && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4 select-none">
+              <div className="flex items-center justify-between">
+                <span className="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold">
+                  Soal {currentIndex + 1} dari {orderedQuestions.length}
+                </span>
+                <span className="text-xs text-slate-500">
+                  {currentQuestion.type === "multiple_choice"
+                    ? "Pilihan Ganda"
+                    : "Essay (Uraian)"}{" "}
+                  · {currentQuestion.points} poin
+                </span>
+              </div>
 
-          <p className="text-slate-900 font-medium text-base whitespace-pre-wrap">
-            {currentQuestion.question_text}
-          </p>
-
-          {currentQuestion.type === "multiple_choice" ? (
-            <div className="space-y-2">
-              {(currentQuestion.options || []).map((opt) => {
-                const selected = answers[currentQuestion.id] === opt.key;
-                return (
-                  <label
-                    key={opt.key}
-                    className={`flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer transition ${
-                      selected
-                        ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-medium"
-                        : "bg-white border-slate-200 hover:bg-slate-50 text-slate-700"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name={`q_${currentQuestion.id}`}
-                      value={opt.key}
-                      checked={selected}
-                      onChange={() =>
-                        setAnswers((prev) => ({
-                          ...prev,
-                          [currentQuestion.id]: opt.key,
-                        }))
-                      }
-                      className="accent-indigo-600"
-                    />
-                    <span className="font-bold text-xs w-5">{opt.key}.</span>
-                    <span className="text-sm">{opt.text}</span>
-                  </label>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="space-y-1.5 select-text">
-              <textarea
-                rows={6}
-                value={answers[currentQuestion.id] || ""}
-                onChange={(e) =>
-                  setAnswers((prev) => ({
-                    ...prev,
-                    [currentQuestion.id]: e.target.value,
-                  }))
-                }
-                onPaste={(e) => {
-                  e.preventDefault();
-                  handleBlockedPaste(currentIndex + 1);
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  handleBlockedPaste(currentIndex + 1);
-                }}
-                onContextMenu={(e) => e.preventDefault()}
-                onKeyDown={(e) => {
-                  if (
-                    ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") ||
-                    (e.shiftKey && e.key === "Insert")
-                  ) {
-                    e.preventDefault();
-                    handleBlockedPaste(currentIndex + 1);
-                  }
-                }}
-                placeholder="Ketik jawaban uraian Anda di sini (fitur paste dinonaktifkan)..."
-                className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500"
-              />
-              <p className="text-[11px] text-slate-400">
-                * Paste (Ctrl+V / klik kanan) dan drag-drop dinonaktifkan pada lembar jawaban
-                uraian.
+              <p className="text-slate-900 font-medium text-base whitespace-pre-wrap">
+                {currentQuestion.question_text}
               </p>
+
+              {currentQuestion.type === "multiple_choice" ? (
+                <div className="space-y-2">
+                  {(currentQuestion.options || []).map((opt) => {
+                    const selected = answers[currentQuestion.id] === opt.key;
+                    return (
+                      <label
+                        key={opt.key}
+                        className={`flex items-center gap-3 p-3.5 rounded-xl border cursor-pointer transition ${
+                          selected
+                            ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-medium"
+                            : "bg-white border-slate-200 hover:bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={`q_${currentQuestion.id}`}
+                          value={opt.key}
+                          checked={selected}
+                          onChange={() =>
+                            setAnswers((prev) => ({
+                              ...prev,
+                              [currentQuestion.id]: opt.key,
+                            }))
+                          }
+                          className="accent-indigo-600"
+                        />
+                        <span className="font-bold text-xs w-5">{opt.key}.</span>
+                        <span className="text-sm">{opt.text}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-1.5 select-text">
+                  <textarea
+                    rows={6}
+                    value={answers[currentQuestion.id] || ""}
+                    onChange={(e) =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [currentQuestion.id]: e.target.value,
+                      }))
+                    }
+                    onPaste={(e) => {
+                      e.preventDefault();
+                      handleBlockedPaste(currentIndex + 1);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleBlockedPaste(currentIndex + 1);
+                    }}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onKeyDown={(e) => {
+                      if (
+                        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") ||
+                        (e.shiftKey && e.key === "Insert")
+                      ) {
+                        e.preventDefault();
+                        handleBlockedPaste(currentIndex + 1);
+                      }
+                    }}
+                    placeholder="Ketik jawaban uraian Anda di sini (fitur paste dinonaktifkan)..."
+                    className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <p className="text-[11px] text-slate-400">
+                    * Paste (Ctrl+V / klik kanan) dan drag-drop dinonaktifkan pada lembar jawaban
+                    uraian.
+                  </p>
+                </div>
+              )}
+
+              {/* Tombol Next / Kumpulkan */}
+              <div className="flex items-center justify-between pt-4 border-t border-slate-100">
+                <span className="text-xs text-slate-400">
+                  Jawaban disimpan otomatis saat berpindah soal.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleNextQuestion(false)}
+                  disabled={savingStep || submitting}
+                  className={`px-6 py-2.5 rounded-xl disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center gap-2 shadow-sm cursor-pointer ${
+                    isLastQuestion
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-indigo-600 hover:bg-indigo-700"
+                  }`}
+                >
+                  {savingStep || submitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isLastQuestion ? (
+                    <Send className="w-4 h-4" />
+                  ) : (
+                    <ArrowRight className="w-4 h-4" />
+                  )}
+                  {isLastQuestion ? "Selesai & Kumpulkan" : "Simpan & Next"}
+                </button>
+              </div>
             </div>
           )}
-
-          {/* Tombol Next / Kumpulkan */}
-          <div className="flex items-center justify-between pt-4 border-t border-slate-100">
-            <span className="text-xs text-slate-400">
-              Jawaban disimpan otomatis saat menekan tombol lanjut.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (isLastQuestion) {
-                  if (confirm("Simpan jawaban terakhir dan kumpulkan ujian sekarang?")) {
-                    handleNextQuestion();
-                  }
-                } else {
-                  handleNextQuestion();
-                }
-              }}
-              disabled={savingStep || submitting}
-              className={`px-6 py-2.5 rounded-xl disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center gap-2 shadow-sm cursor-pointer ${
-                isLastQuestion
-                  ? "bg-emerald-600 hover:bg-emerald-700"
-                  : "bg-indigo-600 hover:bg-indigo-700"
-              }`}
-            >
-              {savingStep || submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : isLastQuestion ? (
-                <Send className="w-4 h-4" />
-              ) : (
-                <ArrowRight className="w-4 h-4" />
-              )}
-              {isLastQuestion ? "Simpan & Kumpulkan" : "Simpan & Next"}
-            </button>
-          </div>
         </div>
-      )}
+
+        {/* KOLOM KANAN: PANEL NOMOR SOAL YANG SUDAH DIKERJAKAN (UNTUK KOREKSI JIKA WAKTU TERSISA) */}
+        <aside className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-4 lg:sticky lg:top-28">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Nomor Soal (Koreksi)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Klik nomor soal yang sudah dikerjakan untuk mengoreksi selama sisa waktunya masih
+              ada.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-5 gap-2">
+            {orderedQuestions.map((q, idx) => {
+              const isCurrent = idx === currentIndex;
+              const isVisited = visitedIndices.includes(idx);
+              const isAnswered = (answers[q.id] || "").trim().length > 0;
+              const remSec = questionTimers[q.id] ?? getQuestionTimeLimit(q);
+              const isExpired = remSec <= 0;
+              const canClick = isVisited && !isExpired && !isCurrent;
+
+              let btnClass =
+                "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed";
+              if (isCurrent) {
+                btnClass =
+                  "bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-200";
+              } else if (isExpired) {
+                btnClass =
+                  "bg-red-50 text-red-400 border-red-200 cursor-not-allowed";
+              } else if (isVisited && isAnswered) {
+                btnClass =
+                  "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 cursor-pointer";
+              } else if (isVisited) {
+                btnClass =
+                  "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100 cursor-pointer";
+              }
+
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  disabled={!canClick}
+                  onClick={() => handleJumpToQuestion(idx)}
+                  title={
+                    isCurrent
+                      ? `Soal ${idx + 1} (Sedang dibuka)`
+                      : isExpired
+                      ? `Soal ${idx + 1} — Waktu habis`
+                      : isVisited
+                      ? `Klik untuk koreksi Soal ${idx + 1} (Sisa ${remSec} detik)`
+                      : `Soal ${idx + 1} — Belum dikerjakan`
+                  }
+                  className={`h-10 rounded-xl border text-xs font-bold flex flex-col items-center justify-center transition ${btnClass}`}
+                >
+                  <span>{idx + 1}</span>
+                  {isExpired && !isCurrent ? (
+                    <Lock className="w-2.5 h-2.5" />
+                  ) : isVisited && !isCurrent ? (
+                    <span className="text-[9px] font-mono opacity-80">{remSec}s</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1 text-[11px] text-slate-500 pt-2 border-t border-slate-100">
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded bg-indigo-600 inline-block" /> Sedang dibuka
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded bg-emerald-100 border border-emerald-400 inline-block" />{" "}
+              Dijawab (bisa dikoreksi)
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded bg-amber-100 border border-amber-400 inline-block" />{" "}
+              Dilewati (bisa dikoreksi)
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded bg-red-50 border border-red-300 inline-block" />{" "}
+              Waktu soal habis (terkunci)
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowSubmitModal(true)}
+            disabled={submitting}
+            className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            Kumpulkan Ujian ({answeredCount}/{orderedQuestions.length})
+          </button>
+        </aside>
+      </div>
     </div>
   );
 }

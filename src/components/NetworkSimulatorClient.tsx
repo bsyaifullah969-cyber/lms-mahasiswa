@@ -187,6 +187,8 @@ export default function NetworkSimulatorClient({
   const [blockReason, setBlockReason] = useState<string>("");
 
   const leftAtRef = useRef<number | null>(null);
+  const graceUntilRef = useRef<number>(0);
+  const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nodesRef = useRef(nodes);
   const linksRef = useRef(links);
   const pingLogsRef = useRef(pingLogs);
@@ -303,12 +305,22 @@ export default function NetworkSimulatorClient({
   }, [started, submitted, mode, saveProgress]);
 
   // --- FULLSCREEN (KELUAR DENGAN CTRL+ESC) & ANTI SPLIT-SCREEN ---
+  const setFullscreenGrace = useCallback((ms = 2500) => {
+    graceUntilRef.current = Date.now() + ms;
+    if (blurTimeoutRef.current) {
+      clearTimeout(blurTimeoutRef.current);
+      blurTimeoutRef.current = null;
+    }
+  }, []);
+
+  const isInGracePeriod = useCallback(() => Date.now() < graceUntilRef.current, []);
+
   const recordViolationStart = useCallback(
     (
       eventType: "tab_hidden" | "window_blur" | "split_screen" | "fullscreen_exit",
       detail: string
     ) => {
-      if (!enforceFullscreen || submitted) return;
+      if (!enforceFullscreen || submitted || isInGracePeriod()) return;
       if (leftAtRef.current !== null) return;
       leftAtRef.current = Date.now();
 
@@ -322,7 +334,7 @@ export default function NetworkSimulatorClient({
       setTabSwitchCount(nextCount);
       setActivityLogs(nextLogs);
     },
-    [enforceFullscreen, submitted]
+    [enforceFullscreen, isInGracePeriod, submitted]
   );
 
   const recordViolationEnd = useCallback(() => {
@@ -347,7 +359,7 @@ export default function NetworkSimulatorClient({
   }, []);
 
   const checkScreenIntegrity = useCallback(() => {
-    if (!enforceFullscreen || !started || submitted) return;
+    if (!enforceFullscreen || !started || submitted || isInGracePeriod()) return;
     if (typeof window === "undefined") return;
     const isDesktop = window.screen.availWidth >= 900;
     if (!isDesktop) {
@@ -378,19 +390,20 @@ export default function NetworkSimulatorClient({
         recordViolationEnd();
       }
     }
-  }, [enforceFullscreen, started, submitted, recordViolationEnd, recordViolationStart]);
+  }, [enforceFullscreen, isInGracePeriod, started, submitted, recordViolationEnd, recordViolationStart]);
 
   async function enterFullscreen() {
+    setFullscreenGrace(2500);
+    setSplitScreenBlocked(false);
     try {
       if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
-        // Kunci tombol Escape tunggal agar keluar fullscreen harus pakai Ctrl+Esc
         await (navigator as KeyboardLockNav).keyboard?.lock?.(["Escape"]);
       }
     } catch {
-      // ignore if browser does not support keyboard lock
+      // ignore
     }
-    setTimeout(checkScreenIntegrity, 250);
+    recordViolationEnd();
   }
 
   // Listener Ctrl+Esc untuk keluar dari Mode Layar Penuh
@@ -418,13 +431,36 @@ export default function NetworkSimulatorClient({
     if (!enforceFullscreen || !started || submitted) return;
 
     const onVis = () => {
+      if (isInGracePeriod()) return;
       if (document.hidden) recordViolationStart("tab_hidden", "Berpindah tab browser");
       else checkScreenIntegrity();
     };
-    const onBlur = () =>
-      recordViolationStart("window_blur", "Fokus jendela berpindah ke aplikasi lain");
-    const onFocus = () => checkScreenIntegrity();
-    const onResize = () => checkScreenIntegrity();
+    const onBlur = () => {
+      if (isInGracePeriod()) return;
+      if (blurTimeoutRef.current) clearTimeout(blurTimeoutRef.current);
+      blurTimeoutRef.current = setTimeout(() => {
+        if (isInGracePeriod()) return;
+        if (!document.hasFocus() && !document.hidden) {
+          recordViolationStart("window_blur", "Fokus jendela berpindah ke aplikasi lain");
+        }
+      }, 350);
+    };
+    const onFocus = () => {
+      if (blurTimeoutRef.current) {
+        clearTimeout(blurTimeoutRef.current);
+        blurTimeoutRef.current = null;
+      }
+      if (!isInGracePeriod()) checkScreenIntegrity();
+    };
+    const onResize = () => {
+      if (document.fullscreenElement) {
+        setFullscreenGrace(1500);
+        setSplitScreenBlocked(false);
+        recordViolationEnd();
+        return;
+      }
+      if (!isInGracePeriod()) checkScreenIntegrity();
+    };
 
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("blur", onBlur);
@@ -432,7 +468,6 @@ export default function NetworkSimulatorClient({
     window.addEventListener("resize", onResize);
     document.addEventListener("fullscreenchange", onResize);
     const interval = setInterval(checkScreenIntegrity, 2000);
-    const init = setTimeout(checkScreenIntegrity, 500);
 
     return () => {
       document.removeEventListener("visibilitychange", onVis);
@@ -441,11 +476,21 @@ export default function NetworkSimulatorClient({
       window.removeEventListener("resize", onResize);
       document.removeEventListener("fullscreenchange", onResize);
       clearInterval(interval);
-      clearTimeout(init);
+      if (blurTimeoutRef.current) clearTimeout(blurTimeoutRef.current);
     };
-  }, [enforceFullscreen, started, submitted, checkScreenIntegrity, recordViolationStart]);
+  }, [
+    enforceFullscreen,
+    started,
+    submitted,
+    checkScreenIntegrity,
+    isInGracePeriod,
+    recordViolationEnd,
+    recordViolationStart,
+    setFullscreenGrace,
+  ]);
 
   async function handleStartLab() {
+    setFullscreenGrace(3000);
     try {
       if (
         window.screen.availWidth >= 900 &&
@@ -458,6 +503,7 @@ export default function NetworkSimulatorClient({
     } catch {
       // ignore
     }
+    setFullscreenGrace(2500);
     setStarted(true);
     saveProgress("draft", true);
   }
