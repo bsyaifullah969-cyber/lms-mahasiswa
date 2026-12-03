@@ -52,6 +52,7 @@ import {
   ZoomIn,
   ZoomOut,
   X,
+  Lock,
 } from "lucide-react";
 
 interface Props {
@@ -98,16 +99,28 @@ export default function NetworkSimulatorClient({
   mode,
   reviewStudentName,
 }: Props) {
-  const isReadOnly = mode === "review" || initialSubmission?.status === "submitted";
-  const enforceFullscreen = mode === "student" && initialSubmission?.status !== "submitted";
+  // Save & Submit State (dideklarasikan di atas agar isReadOnly langsung aktif saat mahasiswa selesai mengumpulkan)
+  const [saving, setSaving] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [submitted, setSubmitted] = useState<boolean>(
+    initialSubmission?.status === "submitted"
+  );
+
+  const isReadOnly = mode === "review" || submitted;
+  const enforceFullscreen = mode === "student" && !submitted;
 
   const [started, setStarted] = useState<boolean>(!enforceFullscreen);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [tool, setTool] = useState<ToolMode>("select");
   const [zoom, setZoom] = useState<number>(1);
 
-  // Timer Praktikum Jaringan (sesuai duration_minutes dari dosen)
-  const durationSec = (assessment.duration_minutes || 60) * 60;
+  // Timer Praktikum Jaringan (jika duration_minutes null/0 -> Tanpa Batas Waktu)
+  const hasTimeLimit =
+    assessment.duration_minutes !== null &&
+    assessment.duration_minutes !== undefined &&
+    assessment.duration_minutes > 0;
+  const durationSec = hasTimeLimit ? (assessment.duration_minutes || 60) * 60 : 0;
   const [secondsLeft, setSecondsLeft] = useState<number>(durationSec);
 
   // Topologi State
@@ -162,12 +175,6 @@ export default function NetworkSimulatorClient({
     visible: boolean;
   }>({ x: 0, y: 0, success: true, visible: false });
 
-  // Save & Submit State
-  const [saving, setSaving] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState<boolean>(
-    initialSubmission?.status === "submitted"
-  );
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(
     initialSubmission?.last_saved_at || null
   );
@@ -229,8 +236,17 @@ export default function NetworkSimulatorClient({
         return true;
       }
 
-      if (targetStatus === "submitted") setSubmitting(true);
-      else if (!silent) setSaving(true);
+      // Kunci permanen jika sudah dikumpulkan: mahasiswa hanya bisa melihat, tidak bisa simpan/kumpulkan ulang
+      if (submitted) {
+        return false;
+      }
+
+      if (targetStatus === "submitted") {
+        setShowSubmitModal(false);
+        setSubmitting(true);
+      } else if (!silent) {
+        setSaving(true);
+      }
 
       const supabase = createClient();
       const now = new Date().toISOString();
@@ -266,6 +282,14 @@ export default function NetworkSimulatorClient({
       setLastSavedAt(now);
       if (targetStatus === "submitted") {
         setSubmitted(true);
+        setTool("select");
+        setCableStartId(null);
+        setPduStartId(null);
+        setSplitScreenBlocked(false);
+        setStatusToast(
+          "Praktikum berhasil dikumpulkan! Lembar kerja kini dikunci (Mode Lihat Saja)."
+        );
+        setTimeout(() => setStatusToast(null), 4000);
         (navigator as KeyboardLockNav).keyboard?.unlock?.();
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
@@ -276,7 +300,7 @@ export default function NetworkSimulatorClient({
       }
       return true;
     },
-    [assessment.id, mode, profile.id]
+    [assessment.id, mode, profile.id, submitted]
   );
 
   // AUTO-SAVE BERKALA SETIAP 30 DETIK
@@ -288,9 +312,9 @@ export default function NetworkSimulatorClient({
     return () => clearInterval(timer);
   }, [started, submitted, mode, saveProgress]);
 
-  // COUNTDOWN TIMER PRAKTIKUM JARINGAN
+  // COUNTDOWN TIMER PRAKTIKUM JARINGAN (hanya aktif jika dosen mengaktifkan batas waktu)
   useEffect(() => {
-    if (!started || submitted || mode !== "student") return;
+    if (!started || submitted || mode !== "student" || !hasTimeLimit) return;
     const interval = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -302,7 +326,7 @@ export default function NetworkSimulatorClient({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [started, submitted, mode, saveProgress]);
+  }, [started, submitted, mode, hasTimeLimit, saveProgress]);
 
   // --- FULLSCREEN (KELUAR DENGAN CTRL+ESC) & ANTI SPLIT-SCREEN ---
   const setFullscreenGrace = useCallback((ms = 2500) => {
@@ -1130,7 +1154,8 @@ export default function NetworkSimulatorClient({
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5">
           <div>
             <span className="px-2.5 py-0.5 rounded-full bg-cyan-50 text-cyan-800 text-xs font-bold">
-              Praktikum Simulasi Jaringan · {assessment.duration_minutes || 60} Menit
+              Praktikum Simulasi Jaringan ·{" "}
+              {hasTimeLimit ? `${assessment.duration_minutes} Menit` : "Tanpa Batas Waktu"}
             </span>
             <h1 className="text-2xl font-bold text-slate-900 mt-2">{assessment.title}</h1>
             {assessment.description && (
@@ -1257,18 +1282,25 @@ export default function NetworkSimulatorClient({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Timer Praktikum Jaringan */}
+          {/* Timer Praktikum Jaringan (atau badge Tanpa Batas Waktu) */}
           {mode === "student" && !submitted && (
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold font-mono ${
-                secondsLeft < 300
-                  ? "bg-red-600 text-white"
-                  : "bg-indigo-500/25 text-indigo-200"
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5" />
-              {String(minsLeft).padStart(2, "0")}:{String(secsLeft).padStart(2, "0")}
-            </span>
+            hasTimeLimit ? (
+              <span
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold font-mono ${
+                  secondsLeft < 300
+                    ? "bg-red-600 text-white"
+                    : "bg-indigo-500/25 text-indigo-200"
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                {String(minsLeft).padStart(2, "0")}:{String(secsLeft).padStart(2, "0")}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-200">
+                <Clock className="w-3.5 h-3.5" />
+                Tanpa Batas Waktu
+              </span>
+            )
           )}
 
           {mode === "student" && (
@@ -1303,15 +1335,7 @@ export default function NetworkSimulatorClient({
               {mode === "student" && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (
-                      confirm(
-                        "Kumpulkan praktikum simulasi jaringan sekarang? Setelah dikumpulkan, topologi akan dikunci untuk dinilai dosen."
-                      )
-                    ) {
-                      saveProgress("submitted", false);
-                    }
-                  }}
+                  onClick={() => setShowSubmitModal(true)}
                   disabled={submitting}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                 >
@@ -1337,6 +1361,62 @@ export default function NetworkSimulatorClient({
           )}
         </div>
       </div>
+
+      {/* MODAL KONFIRMASI PENGUMPULAN (IN-PAGE AGAR TIDAK MEMICU BLUR FULLSCREEN) */}
+      {showSubmitModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <Send className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-900">Kumpulkan Praktikum Jaringan?</h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Setelah dikumpulkan, lembar kerja akan dikunci permanen. Anda hanya dapat
+                  melihat pekerjaan yang sudah dikumpulkan dan tidak dapat mengubah atau
+                  mengumpulkan ulang.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowSubmitModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => saveProgress("submitted", false)}
+                disabled={submitting}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Ya, Kumpulkan Sekarang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BANNER READ-ONLY SETELAH MAHASISWA MENGUMPULKAN */}
+      {submitted && mode === "student" && (
+        <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 shrink-0">
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+            Praktikum sudah dikumpulkan (Mode Lihat Saja). Anda hanya dapat meninjau topologi &amp;
+            konfigurasi yang telah dikumpulkan dan tidak dapat mengubah atau mengumpulkan ulang.
+          </span>
+          <Link
+            href={`/courses/${courseId}`}
+            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shrink-0"
+          >
+            Kembali ke Matakuliah
+          </Link>
+        </div>
+      )}
 
       {/* TOOLBAR PERANGKAT, KABEL & ZOOM */}
       <div className="bg-white border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">

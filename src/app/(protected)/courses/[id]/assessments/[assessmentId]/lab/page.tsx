@@ -74,9 +74,14 @@ export default async function NetworkLabPage({
     }
   }
 
-  // Jika mahasiswa dan sudah lewat due date & belum pernah mengumpulkan -> redirect
+  // Jika mahasiswa dan batas waktu aktif, sudah lewat due date & belum pernah mengumpulkan -> redirect
+  const hasTimeLimit =
+    assessment.duration_minutes !== null &&
+    assessment.duration_minutes !== undefined &&
+    assessment.duration_minutes > 0;
   if (
     mode === "student" &&
+    hasTimeLimit &&
     new Date(assessment.due_date) < new Date() &&
     initialSubmission?.status !== "submitted"
   ) {
