@@ -249,25 +249,54 @@ export default function QuestionsManagerClient({
 
       const parsed: ParsedMcqRow[] = rawRows
         .map((row, idx) => {
-          const findVal = (patterns: string[]) => {
-            const key = Object.keys(row).find((k) => {
-              const norm = k.toLowerCase().replace(/[^a-z0-9]/g, "");
-              return patterns.some((p) => norm === p || norm.includes(p));
-            });
-            return key ? String(row[key] ?? "").trim() : "";
+          const entries = Object.entries(row).map(([k, v]) => ({
+            norm: k.toLowerCase().replace(/[^a-z0-9]/g, ""),
+            val: String(v ?? "").trim(),
+          }));
+
+          // Prioritaskan exact match terlebih dahulu agar "No Soal" tidak pernah tertukar dengan "Pertanyaan" atau "Pilihan A"
+          const findVal = (exactKeys: string[], containsKeys: string[] = []) => {
+            const exactHit = entries.find((e) => exactKeys.includes(e.norm));
+            if (exactHit) return exactHit.val;
+            if (containsKeys.length > 0) {
+              const containsHit = entries.find((e) =>
+                containsKeys.some((ck) => e.norm.includes(ck))
+              );
+              if (containsHit) return containsHit.val;
+            }
+            return "";
           };
 
-          const noRaw = findVal(["nosoal", "no"]);
-          const pertanyaan = findVal(["pertanyaan", "soal", "question"]);
-          const pilihanA = findVal(["pilihana", "opsia", "a"]);
-          const pilihanB = findVal(["pilihanb", "opsib", "b"]);
-          const pilihanC = findVal(["pilihanc", "opsic", "c"]);
-          const pilihanD = findVal(["pilihand", "opsid", "d"]);
-          const benarRaw = findVal(["pilihanbenar", "kunci", "benar", "jawaban"]).toUpperCase();
-          const pilihanBenar = ["A", "B", "C", "D"].includes(benarRaw.charAt(0))
-            ? benarRaw.charAt(0)
-            : "A";
-          const poinRaw = Number(findVal(["poin", "bobot", "points"]));
+          const noRaw = findVal(["nosoal", "no", "nomor", "nomorsoal"]);
+          const pertanyaan = findVal(
+            ["pertanyaan", "question", "tekssoal", "isisoal", "soal"],
+            ["pertanyaan", "question"]
+          );
+          const pilihanA = findVal(
+            ["pilihana", "opsia", "jawabana", "a"],
+            ["pilihana", "opsia"]
+          );
+          const pilihanB = findVal(
+            ["pilihanb", "opsib", "jawabanb", "b"],
+            ["pilihanb", "opsib"]
+          );
+          const pilihanC = findVal(
+            ["pilihanc", "opsic", "jawabanc", "c"],
+            ["pilihanc", "opsic"]
+          );
+          const pilihanD = findVal(
+            ["pilihand", "opsid", "jawaband", "d"],
+            ["pilihand", "opsid"]
+          );
+          const benarRaw = findVal(
+            ["pilihanbenar", "kuncijawaban", "kunci", "jawabanbenar", "benar", "jawaban"],
+            ["pilihanbenar", "kunci", "benar"]
+          ).toUpperCase();
+
+          // Ekstrak huruf A/B/C/D secara akurat (mendukung format "B", "Pilihan B", "Jawaban C", dll.)
+          const letterMatch = benarRaw.match(/\b([ABCD])\b/) || benarRaw.match(/([ABCD])/);
+          const pilihanBenar = letterMatch ? letterMatch[1] : "A";
+          const poinRaw = Number(findVal(["poin", "bobot", "points", "nilai", "skor"]));
 
           return {
             noSoal: Number(noRaw) || idx + 1,

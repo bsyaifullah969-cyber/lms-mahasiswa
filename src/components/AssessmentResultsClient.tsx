@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { detectAiEssay } from "@/lib/aiDetector";
+import { detectAiEssay, recommendEssayGrade } from "@/lib/aiDetector";
 import type {
   Assessment,
   AssignmentSubmission,
@@ -31,6 +31,7 @@ import {
   Bot,
   Trash2,
   Network,
+  Sparkles,
 } from "lucide-react";
 
 interface Props {
@@ -833,6 +834,12 @@ export default function AssessmentResultsClient({
                                       pasteBlockedCount,
                                       tabSwitchCount: at.tab_switch_count,
                                     });
+                                    const aiGrade = recommendEssayGrade(
+                                      q.question_text,
+                                      ans?.essay_answer,
+                                      q.points,
+                                      ai
+                                    );
                                     const aiStyle =
                                       ai.level === "high"
                                         ? "bg-red-50 border-red-200 text-red-800"
@@ -869,6 +876,35 @@ export default function AssessmentResultsClient({
                                             )}
                                           </div>
                                         )}
+
+                                        {/* Panel Rekomendasi Penilaian dari AI */}
+                                        <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 text-indigo-950 text-xs space-y-1.5">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="inline-flex items-center gap-1.5 font-bold text-indigo-900">
+                                              <Sparkles className="w-4 h-4 text-indigo-600" />
+                                              Rekomendasi Penilaian AI: {aiGrade.recommendedScore} /{" "}
+                                              {q.points} poin ({aiGrade.category} ·{" "}
+                                              {aiGrade.percentage}%)
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setEssayScores((prev) => ({
+                                                  ...prev,
+                                                  [scoreKey]: String(aiGrade.recommendedScore),
+                                                }))
+                                              }
+                                              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                                            >
+                                              Terapkan Rekomendasi
+                                            </button>
+                                          </div>
+                                          <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-indigo-900/80">
+                                            {aiGrade.rationale.map((line, idxLine) => (
+                                              <li key={idxLine}>{line}</li>
+                                            ))}
+                                          </ul>
+                                        </div>
 
                                         <div className="flex items-center gap-2">
                                           <label className="text-xs font-medium text-slate-600">

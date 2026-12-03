@@ -156,3 +156,119 @@ export function detectAiEssay(
     reasons: reasons.length > 0 ? reasons : ["Gaya penulisan tampak alami"],
   };
 }
+
+export interface AiGradeRecommendation {
+  recommendedScore: number;
+  maxPoints: number;
+  percentage: number;
+  category: "Sangat Baik" | "Baik" | "Cukup" | "Kurang" | "Kosong";
+  rationale: string[];
+}
+
+const STOP_WORDS_ID = new Set([
+  "yang", "dan", "di", "ke", "dari", "pada", "untuk", "dengan", "adalah", "ini",
+  "itu", "atau", "sebagai", "dalam", "tidak", "akan", "dapat", "juga", "oleh",
+  "karena", "jika", "maka", "apa", "bagaimana", "jelaskan", "sebutkan", "uraikan",
+  "berikan", "tuliskan", "menurut", "anda", "kita", "mereka", "tersebut", "satu",
+  "dua", "tiga", "secara", "agar", "serta", "tentang", "antara", "lebih", "saat",
+  "bisa", "harus", "sudah", "belum", "telah", "the", "and", "for", "with", "that",
+]);
+
+function extractKeywords(text: string): string[] {
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !STOP_WORDS_ID.has(w));
+  return Array.from(new Set(tokens));
+}
+
+/**
+ * Menghasilkan Rekomendasi Penilaian AI untuk jawaban Essay (Uraian)
+ * berdasarkan relevansi konsep dengan pertanyaan, kelengkapan/kedalaman argumen,
+ * struktur kalimat, dan catatan integritas (skor deteksi AI).
+ */
+export function recommendEssayGrade(
+  questionText: string,
+  essayAnswer: string | null | undefined,
+  maxPoints: number,
+  aiDetection?: AiDetectionResult
+): AiGradeRecommendation {
+  const clean = (essayAnswer || "").trim();
+  if (!clean) {
+    return {
+      recommendedScore: 0,
+      maxPoints,
+      percentage: 0,
+      category: "Kosong",
+      rationale: ["Mahasiswa tidak mengisi jawaban uraian."],
+    };
+  }
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+  const sentences = clean
+    .split(/[.!?\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 8);
+
+  const rationale: string[] = [];
+
+  // 1. Skor Relevansi Konsep dengan Pertanyaan (bobot 45%)
+  const qKeywords = extractKeywords(questionText);
+  const ansLower = clean.toLowerCase();
+  let matchedCount = 0;
+  qKeywords.forEach((kw) => {
+    if (ansLower.includes(kw)) matchedCount += 1;
+  });
+  const relevanceRatio =
+    qKeywords.length > 0 ? Math.min(1, matchedCount / Math.max(2, qKeywords.length * 0.65)) : 0.7;
+  const relevanceScore = relevanceRatio * 45;
+
+  rationale.push(
+    `Relevansi konsep terhadap soal: ${Math.round(relevanceRatio * 100)}% (${matchedCount}/${qKeywords.length} kata kunci utama dibahas)`
+  );
+
+  // 2. Skor Kedalaman & Kelengkapan Penjelasan (bobot 35%)
+  let depthScore = 0;
+  if (wordCount >= 60) depthScore = 35;
+  else if (wordCount >= 35) depthScore = 28;
+  else if (wordCount >= 20) depthScore = 21;
+  else if (wordCount >= 10) depthScore = 13;
+  else depthScore = 6;
+  rationale.push(`Kelengkapan uraian: ${wordCount} kata, ${sentences.length} kalimat`);
+
+  // 3. Skor Struktur & Kejelasan Bahasa (bobot 20%)
+  const uniqueWords = new Set(words.map((w) => w.toLowerCase())).size;
+  const diversity = wordCount > 0 ? uniqueWords / wordCount : 0;
+  let structureScore = 10;
+  if (sentences.length >= 2 && diversity >= 0.45) structureScore = 20;
+  else if (sentences.length >= 2 || diversity >= 0.4) structureScore = 15;
+
+  let totalPct = Math.min(100, Math.round(relevanceScore + depthScore + structureScore));
+
+  // Catatan pertimbangan jika terindikasi tinggi hasil salinan AI
+  if (aiDetection && aiDetection.level === "high") {
+    rationale.push(
+      `Catatan integritas: terindikasi AI tinggi (${aiDetection.score}%), dosen disarankan meninjau keaslian sebelum finalisasi nilai.`
+    );
+  }
+
+  const recommendedScore = Math.max(
+    0,
+    Math.min(maxPoints, Math.round((totalPct / 100) * maxPoints))
+  );
+
+  let category: AiGradeRecommendation["category"] = "Kurang";
+  if (totalPct >= 85) category = "Sangat Baik";
+  else if (totalPct >= 70) category = "Baik";
+  else if (totalPct >= 50) category = "Cukup";
+
+  return {
+    recommendedScore,
+    maxPoints,
+    percentage: totalPct,
+    category,
+    rationale,
+  };
+}
