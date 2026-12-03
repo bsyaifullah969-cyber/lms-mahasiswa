@@ -42,6 +42,9 @@ import {
   Search,
   UserPlus,
   Network,
+  Pencil,
+  Save,
+  X,
 } from "lucide-react";
 
 interface Props {
@@ -119,11 +122,21 @@ export default function CourseDetailClient({
   const [asType, setAsType] = useState<AssessmentType>("quiz");
   const [asDueDate, setAsDueDate] = useState("");
   const [asDuration, setAsDuration] = useState("60");
+  const [asMcSeconds, setAsMcSeconds] = useState("60");
+  const [asEssaySeconds, setAsEssaySeconds] = useState("180");
   const [asMaxAttempts, setAsMaxAttempts] = useState("1");
   const [asPublishNow, setAsPublishNow] = useState(false);
   const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
+
+  // Modal Edit Waktu Pengerjaan (Quiz & Praktikum Jaringan)
+  const [editingTimeAsmt, setEditingTimeAsmt] = useState<Assessment | null>(null);
+  const [editTimeDueDate, setEditTimeDueDate] = useState("");
+  const [editTimeDuration, setEditTimeDuration] = useState("60");
+  const [editTimeMcSecs, setEditTimeMcSecs] = useState("60");
+  const [editTimeEssaySecs, setEditTimeEssaySecs] = useState("180");
+  const [savingTime, setSavingTime] = useState(false);
 
   // State Mahasiswa & Excel Import
   const [enrollments, setEnrollments] = useState<Enrollment[]>(initialEnrollments);
@@ -250,7 +263,11 @@ export default function CourseDetailClient({
         description: asDesc.trim() || null,
         type: asType,
         due_date: new Date(asDueDate).toISOString(),
-        duration_minutes: asType === "quiz" ? Number(asDuration) || 60 : null,
+        duration_minutes:
+          asType === "quiz" || asType === "network_lab" ? Number(asDuration) || 60 : null,
+        mc_seconds: asType === "quiz" ? Math.max(10, Number(asMcSeconds) || 60) : null,
+        essay_seconds:
+          asType === "quiz" ? Math.max(15, Number(asEssaySeconds) || 180) : null,
         max_attempts: asType === "quiz" ? Math.max(1, Number(asMaxAttempts) || 1) : 1,
         is_published: asType === "assignment" ? true : asPublishNow,
         lab_instructions: asType === "network_lab" ? asLabInstructions.trim() || null : null,
@@ -298,6 +315,57 @@ export default function CourseDetailClient({
         item.id === a.id ? { ...item, is_published: nextPublished } : item
       )
     );
+    router.refresh();
+  }
+
+  function openEditTimeModal(a: Assessment) {
+    setEditingTimeAsmt(a);
+    // Konversi ISO ke format datetime-local (YYYY-MM-DDTHH:mm)
+    const d = new Date(a.due_date);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const localStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+    setEditTimeDueDate(localStr);
+    setEditTimeDuration(String(a.duration_minutes || 60));
+    setEditTimeMcSecs(String(a.mc_seconds ?? 60));
+    setEditTimeEssaySecs(String(a.essay_seconds ?? 180));
+  }
+
+  async function handleSaveEditTime(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingTimeAsmt) return;
+    setSavingTime(true);
+    const supabase = createClient();
+
+    const updatePayload: Record<string, unknown> = {
+      due_date: new Date(editTimeDueDate).toISOString(),
+      duration_minutes: Math.max(5, Number(editTimeDuration) || 60),
+    };
+    if (editingTimeAsmt.type === "quiz") {
+      updatePayload.mc_seconds = Math.max(10, Number(editTimeMcSecs) || 60);
+      updatePayload.essay_seconds = Math.max(15, Number(editTimeEssaySecs) || 180);
+    }
+
+    const { data, error } = await supabase
+      .from("assessments")
+      .update(updatePayload)
+      .eq("id", editingTimeAsmt.id)
+      .select()
+      .single();
+
+    setSavingTime(false);
+    if (error) {
+      alert("Gagal memperbarui waktu pengerjaan: " + error.message);
+      return;
+    }
+
+    setAssessments((prev) =>
+      prev.map((item) =>
+        item.id === editingTimeAsmt.id ? (data as Assessment) : item
+      )
+    );
+    setEditingTimeAsmt(null);
     router.refresh();
   }
 
@@ -967,6 +1035,32 @@ export default function CourseDetailClient({
                         className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Waktu per Soal Pilihan Ganda (Detik)
+                      </label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={600}
+                        value={asMcSeconds}
+                        onChange={(e) => setAsMcSeconds(e.target.value)}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Waktu per Soal Essay / Uraian (Detik)
+                      </label>
+                      <input
+                        type="number"
+                        min={15}
+                        max={1800}
+                        value={asEssaySeconds}
+                        onChange={(e) => setAsEssaySeconds(e.target.value)}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
                     <div className="md:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         Status Publikasi Ujian
@@ -988,6 +1082,19 @@ export default function CourseDetailClient({
                 )}
                 {asType === "network_lab" && (
                   <>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Waktu Pengerjaan Praktikum (Menit)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={300}
+                        value={asDuration}
+                        onChange={(e) => setAsDuration(e.target.value)}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
                     <div className="md:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
                         Soal &amp; Instruksi Praktikum Jaringan (tampil di sidebar simulator mahasiswa)
@@ -1119,11 +1226,16 @@ export default function CourseDetailClient({
                           })}
                           {isPastDue && " (Berakhir)"}
                         </span>
-                        {a.type === "quiz" && a.duration_minutes && (
-                          <span className="text-xs text-slate-500">
-                            · {a.duration_minutes} menit
-                          </span>
-                        )}
+                        {(a.type === "quiz" || a.type === "network_lab") &&
+                          a.duration_minutes && (
+                            <span className="text-xs text-slate-500">
+                              · {a.duration_minutes} menit
+                              {a.type === "quiz" &&
+                                ` (PG: ${a.mc_seconds ?? 60}dtk/soal, Essay: ${
+                                  a.essay_seconds ?? 180
+                                }dtk/soal)`}
+                            </span>
+                          )}
                       </div>
                       <h3 className="font-bold text-slate-900 text-base">{a.title}</h3>
                       {a.description && (
@@ -1229,6 +1341,17 @@ export default function CourseDetailClient({
                             <History className="w-3.5 h-3.5" />
                             Lihat Pengumpulan
                           </Link>
+                        )}
+                        {(a.type === "quiz" || a.type === "network_lab") && (
+                          <button
+                            type="button"
+                            onClick={() => openEditTimeModal(a)}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-semibold cursor-pointer"
+                            title="Edit waktu pengerjaan"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Edit Waktu
+                          </button>
                         )}
                         <button
                           onClick={() => handleDeleteAssessment(a.id)}
@@ -1908,6 +2031,114 @@ export default function CourseDetailClient({
               </table>
             </div>
           </div>
+        </div>
+      )}
+      {/* MODAL EDIT WAKTU PENGERJAAN (QUIZ & PRAKTIKUM JARINGAN) */}
+      {editingTimeAsmt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEditTime}
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-bold text-slate-900">Edit Waktu Pengerjaan</h3>
+                <p className="text-xs text-slate-500">{editingTimeAsmt.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTimeAsmt(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Batas Waktu (Due Date)
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={editTimeDueDate}
+                  onChange={(e) => setEditTimeDueDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Durasi Pengerjaan (Menit)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={5}
+                  max={300}
+                  value={editTimeDuration}
+                  onChange={(e) => setEditTimeDuration(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              {editingTimeAsmt.type === "quiz" && (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Waktu Soal PG (Detik)
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={10}
+                      max={600}
+                      value={editTimeMcSecs}
+                      onChange={(e) => setEditTimeMcSecs(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Waktu Soal Essay (Detik)
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={15}
+                      max={1800}
+                      value={editTimeEssaySecs}
+                      onChange={(e) => setEditTimeEssaySecs(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditingTimeAsmt(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingTime}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {savingTime ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                Simpan Waktu
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

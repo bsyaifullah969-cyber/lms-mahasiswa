@@ -16,8 +16,10 @@ import {
   X,
   KeyRound,
   Award,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface AppShellProps {
   profile: Profile;
@@ -27,7 +29,16 @@ interface AppShellProps {
 export default function AppShell({ profile, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const isLabPage = pathname.endsWith("/lab");
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(isLabPage);
+
+  // Otomatis minimize sidebar saat masuk ke modul praktikum jaringan (/lab)
+  useEffect(() => {
+    if (pathname.endsWith("/lab")) {
+      setSidebarCollapsed(true);
+    }
+  }, [pathname]);
 
   const navItems = [
     {
@@ -89,19 +100,43 @@ export default function AppShell({ profile, children }: AppShellProps) {
 
   return (
     <div className="min-h-screen flex bg-slate-50">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:flex-col md:w-64 bg-white border-r border-slate-200 shrink-0">
-        <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200">
-          <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
-            <GraduationCap className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="font-bold text-slate-900 leading-tight">LMS Kampus</p>
-            <p className="text-[11px] text-slate-500">Academic Portal</p>
-          </div>
+      {/* Desktop Sidebar (bisa di-minimize) */}
+      <aside
+        className={`hidden md:flex md:flex-col bg-white border-r border-slate-200 shrink-0 transition-all duration-200 ${
+          sidebarCollapsed ? "md:w-16" : "md:w-64"
+        }`}
+      >
+        <div className="h-16 px-3 flex items-center justify-between border-b border-slate-200">
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0 pl-1">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                <GraduationCap className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-bold text-slate-900 leading-tight truncate">
+                  LMS Kampus
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">Academic Portal</p>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            className={`p-2 rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer ${
+              sidebarCollapsed ? "mx-auto" : ""
+            }`}
+            title={sidebarCollapsed ? "Perluas Sidebar" : "Minimize Sidebar"}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-5 h-5" />
+            ) : (
+              <PanelLeftClose className="w-5 h-5" />
+            )}
+          </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 p-2 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active =
@@ -111,45 +146,51 @@ export default function AppShell({ profile, children }: AppShellProps) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
+                title={sidebarCollapsed ? item.label : undefined}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                  sidebarCollapsed ? "justify-center" : ""
+                } ${
                   active
                     ? "bg-indigo-50 text-indigo-700"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                {item.label}
+                <Icon className="w-4 h-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
               </Link>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-3">
-          <div className="flex items-start gap-2.5">
-            <div className="w-9 h-9 rounded-full bg-slate-200 flex items-center justify-center text-sm font-bold text-slate-700 shrink-0">
-              {profile.full_name.charAt(0).toUpperCase()}
+        <div className="p-3 border-t border-slate-200 space-y-3">
+          {!sidebarCollapsed && (
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-full bg-slate-200 flex items-center justify-center text-sm font-bold text-slate-700 shrink-0">
+                {profile.full_name.charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 truncate">
+                  {profile.full_name}
+                </p>
+                <p className="text-xs text-slate-500 truncate">{profile.email}</p>
+                <span
+                  className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-[11px] font-medium rounded-full border ${
+                    badgeColors[profile.role]
+                  }`}
+                >
+                  {profile.role === "super_admin" && <ShieldCheck className="w-3 h-3" />}
+                  {roleText[profile.role]}
+                </span>
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-slate-900 truncate">
-                {profile.full_name}
-              </p>
-              <p className="text-xs text-slate-500 truncate">{profile.email}</p>
-              <span
-                className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 text-[11px] font-medium rounded-full border ${
-                  badgeColors[profile.role]
-                }`}
-              >
-                {profile.role === "super_admin" && <ShieldCheck className="w-3 h-3" />}
-                {roleText[profile.role]}
-              </span>
-            </div>
-          </div>
+          )}
           <button
             onClick={handleLogout}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium text-red-600 hover:bg-red-50 border border-red-200 transition cursor-pointer"
+            title={sidebarCollapsed ? "Keluar" : undefined}
+            className="w-full flex items-center justify-center gap-2 px-2.5 py-2 rounded-xl text-sm font-medium text-red-600 hover:bg-red-50 border border-red-200 transition cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
-            Keluar
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Keluar</span>}
           </button>
         </div>
       </aside>
@@ -197,7 +238,11 @@ export default function AppShell({ profile, children }: AppShellProps) {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main
+          className={`flex-1 w-full mx-auto ${
+            isLabPage ? "p-2 sm:p-3 max-w-none" : "p-4 sm:p-6 lg:p-8 max-w-7xl"
+          }`}
+        >
           {children}
         </main>
       </div>

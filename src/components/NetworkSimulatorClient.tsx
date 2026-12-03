@@ -48,6 +48,10 @@ import {
   FileText,
   Plus,
   RefreshCw,
+  Clock,
+  ZoomIn,
+  ZoomOut,
+  X,
 } from "lucide-react";
 
 interface Props {
@@ -68,6 +72,23 @@ type ToolMode =
   | "pdu"
   | "delete";
 
+type CiscoMode = "user" | "priv" | "config" | "config-if";
+
+interface CiscoCliState {
+  mode: CiscoMode;
+  iface: string | null;
+}
+
+const CANVAS_W = 2000;
+const CANVAS_H = 1400;
+
+type KeyboardLockNav = Navigator & {
+  keyboard?: {
+    lock?: (keys?: string[]) => Promise<void>;
+    unlock?: () => void;
+  };
+};
+
 export default function NetworkSimulatorClient({
   courseId,
   courseName,
@@ -83,6 +104,11 @@ export default function NetworkSimulatorClient({
   const [started, setStarted] = useState<boolean>(!enforceFullscreen);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [tool, setTool] = useState<ToolMode>("select");
+  const [zoom, setZoom] = useState<number>(1);
+
+  // Timer Praktikum Jaringan (sesuai duration_minutes dari dosen)
+  const durationSec = (assessment.duration_minutes || 60) * 60;
+  const [secondsLeft, setSecondsLeft] = useState<number>(durationSec);
 
   // Topologi State
   const [nodes, setNodes] = useState<NetNode[]>(() => {
@@ -104,19 +130,24 @@ export default function NetworkSimulatorClient({
     return [];
   });
 
+  // Pisahkan selectedNodeId (highlight di kanvas) vs configNodeId (buka panel konfigurasi via DOUBLE KLIK)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [configNodeId, setConfigNodeId] = useState<string | null>(null);
   const [cableStartId, setCableStartId] = useState<string | null>(null);
   const [pduStartId, setPduStartId] = useState<string | null>(null);
 
-  // Dragging
-  const canvasRef = useRef<HTMLDivElement | null>(null);
+  // Pointer Dragging (Desktop Mouse + Mobile Touch)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const canvasSurfaceRef = useRef<HTMLDivElement | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const didDragRef = useRef<boolean>(false);
+  const lastTapRef = useRef<{ nodeId: string; time: number }>({ nodeId: "", time: 0 });
 
-  // Inspector & CLI
+  // Inspector & Cisco IOS CLI State
   const [inspectorTab, setInspectorTab] = useState<"gui" | "cli">("gui");
   const [cliInput, setCliInput] = useState("");
-  const [cliInterface, setCliInterface] = useState<string | null>(null);
+  const [ciscoStates, setCiscoStates] = useState<Record<string, CiscoCliState>>({});
   const [cliHistory, setCliHistory] = useState<Record<string, string[]>>({});
   const [dhcpStatusMsg, setDhcpStatusMsg] = useState<string | null>(null);
   const [pingLogs, setPingLogs] = useState<
@@ -233,6 +264,7 @@ export default function NetworkSimulatorClient({
       setLastSavedAt(now);
       if (targetStatus === "submitted") {
         setSubmitted(true);
+        (navigator as KeyboardLockNav).keyboard?.unlock?.();
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
@@ -254,7 +286,23 @@ export default function NetworkSimulatorClient({
     return () => clearInterval(timer);
   }, [started, submitted, mode, saveProgress]);
 
-  // --- FULLSCREEN & ANTI SPLIT-SCREEN ---
+  // COUNTDOWN TIMER PRAKTIKUM JARINGAN
+  useEffect(() => {
+    if (!started || submitted || mode !== "student") return;
+    const interval = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          saveProgress("submitted", false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [started, submitted, mode, saveProgress]);
+
+  // --- FULLSCREEN (KELUAR DENGAN CTRL+ESC) & ANTI SPLIT-SCREEN ---
   const recordViolationStart = useCallback(
     (
       eventType: "tab_hidden" | "window_blur" | "split_screen" | "fullscreen_exit",
@@ -321,7 +369,7 @@ export default function NetworkSimulatorClient({
     } else if (notFs) {
       setSplitScreenBlocked(true);
       setBlockReason(
-        "Anda keluar dari Mode Layar Penuh. Klik tombol di bawah untuk kembali ke Layar Penuh."
+        "Anda keluar dari Mode Layar Penuh. Klik tombol di bawah untuk kembali ke Layar Penuh (gunakan Ctrl+Esc jika ingin keluar layar penuh)."
       );
       recordViolationStart("fullscreen_exit", "Keluar dari Mode Layar Penuh");
     } else {
@@ -336,12 +384,35 @@ export default function NetworkSimulatorClient({
     try {
       if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
+        // Kunci tombol Escape tunggal agar keluar fullscreen harus pakai Ctrl+Esc
+        await (navigator as KeyboardLockNav).keyboard?.lock?.(["Escape"]);
       }
     } catch {
-      // ignore
+      // ignore if browser does not support keyboard lock
     }
     setTimeout(checkScreenIntegrity, 250);
   }
+
+  // Listener Ctrl+Esc untuk keluar dari Mode Layar Penuh
+  useEffect(() => {
+    if (!started) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (e.ctrlKey) {
+          (navigator as KeyboardLockNav).keyboard?.unlock?.();
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
+        } else if (document.fullscreenElement) {
+          e.preventDefault();
+          setStatusToast("Untuk keluar dari Layar Penuh, tekan tombol Ctrl + Esc.");
+          setTimeout(() => setStatusToast(null), 2500);
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [started]);
 
   useEffect(() => {
     if (!enforceFullscreen || !started || submitted) return;
@@ -382,6 +453,7 @@ export default function NetworkSimulatorClient({
         !document.fullscreenElement
       ) {
         await document.documentElement.requestFullscreen();
+        await (navigator as KeyboardLockNav).keyboard?.lock?.(["Escape"]);
       }
     } catch {
       // ignore
@@ -403,12 +475,17 @@ export default function NetworkSimulatorClient({
       server: "Server",
       ap: "AP",
     };
+
+    const scrollEl = scrollContainerRef.current;
+    const viewX = scrollEl ? (scrollEl.scrollLeft + 140) / zoom : 140;
+    const viewY = scrollEl ? (scrollEl.scrollTop + 110) / zoom : 110;
+
     const newNode: NetNode = {
       id: `${type}_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       type,
       label: `${prefixMap[type]}${count}`,
-      x: 120 + ((nodes.length * 70) % 420),
-      y: 100 + ((nodes.length * 55) % 260),
+      x: Math.min(CANVAS_W - 80, viewX + ((nodes.length * 65) % 360)),
+      y: Math.min(CANVAS_H - 80, viewY + ((nodes.length * 50) % 240)),
       ipMode: "static",
       ip: "",
       mask: "255.255.255.0",
@@ -425,8 +502,8 @@ export default function NetworkSimulatorClient({
           : undefined,
     };
     setNodes((prev) => [...prev, newNode]);
+    // Jangan langsung membuka panel konfigurasi! (Hanya highlight di kanvas)
     setSelectedNodeId(newNode.id);
-    setDhcpStatusMsg(null);
     setTool("select");
   }
 
@@ -474,7 +551,7 @@ export default function NetworkSimulatorClient({
 
     setCliHistory((prev) => ({
       ...prev,
-      [sourceId]: [...(prev[sourceId] || []), `> ping ${targetIp}`, ...result.lines, ""],
+      [sourceId]: [...(prev[sourceId] || []), `ping ${targetIp}`, ...result.lines, ""],
     }));
 
     setPingLogs((prev) => [
@@ -499,7 +576,18 @@ export default function NetworkSimulatorClient({
   const isCableTool =
     tool === "cable_straight" || tool === "cable_cross" || tool === "cable_wireless";
 
+  function openDeviceConfig(node: NetNode) {
+    setSelectedNodeId(node.id);
+    setConfigNodeId(node.id);
+    setDhcpStatusMsg(null);
+  }
+
   function handleNodeClick(node: NetNode) {
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
+
     if (tool === "delete") {
       if (isReadOnly) return;
       setNodes((prev) => prev.filter((n) => n.id !== node.id));
@@ -507,6 +595,7 @@ export default function NetworkSimulatorClient({
         prev.filter((l) => l.sourceId !== node.id && l.targetId !== node.id)
       );
       if (selectedNodeId === node.id) setSelectedNodeId(null);
+      if (configNodeId === node.id) setConfigNodeId(null);
       return;
     }
 
@@ -575,47 +664,72 @@ export default function NetworkSimulatorClient({
       return;
     }
 
-    // Mode Select
+    // Mode Select: single click hanya men-select, double-tap (mobile) membuka konfigurasi
     setSelectedNodeId(node.id);
-    setCliInterface(null);
-    setDhcpStatusMsg(null);
+    const now = Date.now();
+    if (lastTapRef.current.nodeId === node.id && now - lastTapRef.current.time < 350) {
+      openDeviceConfig(node);
+      lastTapRef.current = { nodeId: "", time: 0 };
+    } else {
+      lastTapRef.current = { nodeId: node.id, time: now };
+    }
   }
 
-  function handleMouseDownNode(e: React.MouseEvent, node: NetNode) {
+  // POINTER EVENTS (Berfungsi mulus di Desktop Mouse & Layar Sentuh Mobile!)
+  function handlePointerDownNode(e: React.PointerEvent, node: NetNode) {
     if (tool !== "select" || isReadOnly) return;
     e.stopPropagation();
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    const surface = canvasSurfaceRef.current;
+    if (!surface) return;
+    const rect = surface.getBoundingClientRect();
+    const pointerX = (e.clientX - rect.left) / zoom;
+    const pointerY = (e.clientY - rect.top) / zoom;
+
+    didDragRef.current = false;
     setDraggingId(node.id);
     dragOffsetRef.current = {
-      dx: e.clientX - rect.left - node.x,
-      dy: e.clientY - rect.top - node.y,
+      dx: pointerX - node.x,
+      dy: pointerY - node.y,
     };
+
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
   }
 
-  function handleCanvasMouseMove(e: React.MouseEvent) {
-    if (!draggingId) return;
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const nx = Math.max(
-      40,
-      Math.min(rect.width - 40, e.clientX - rect.left - dragOffsetRef.current.dx)
-    );
-    const ny = Math.max(
-      40,
-      Math.min(rect.height - 40, e.clientY - rect.top - dragOffsetRef.current.dy)
-    );
-    setNodes((prev) => prev.map((n) => (n.id === draggingId ? { ...n, x: nx, y: ny } : n)));
+  function handlePointerMoveNode(e: React.PointerEvent, node: NetNode) {
+    if (draggingId !== node.id) return;
+    const surface = canvasSurfaceRef.current;
+    if (!surface) return;
+    const rect = surface.getBoundingClientRect();
+    const pointerX = (e.clientX - rect.left) / zoom;
+    const pointerY = (e.clientY - rect.top) / zoom;
+    const nx = Math.max(40, Math.min(CANVAS_W - 40, pointerX - dragOffsetRef.current.dx));
+    const ny = Math.max(40, Math.min(CANVAS_H - 40, pointerY - dragOffsetRef.current.dy));
+
+    if (Math.abs(nx - node.x) > 2 || Math.abs(ny - node.y) > 2) {
+      didDragRef.current = true;
+    }
+    setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, x: nx, y: ny } : n)));
   }
 
-  function handleCanvasMouseUp() {
-    setDraggingId(null);
+  function handlePointerUpNode(e: React.PointerEvent) {
+    if (draggingId) {
+      try {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      setDraggingId(null);
+    }
   }
 
-  function updateSelectedNode(patch: Partial<NetNode>) {
-    if (!selectedNodeId || isReadOnly) return;
+  function updateConfigNode(patch: Partial<NetNode>) {
+    if (!configNodeId || isReadOnly) return;
     setNodes((prev) =>
-      prev.map((n) => (n.id === selectedNodeId ? { ...n, ...patch } : n))
+      prev.map((n) => (n.id === configNodeId ? { ...n, ...patch } : n))
     );
   }
 
@@ -623,10 +737,10 @@ export default function NetworkSimulatorClient({
     ifName: string,
     patch: { ip?: string; mask?: string; up?: boolean }
   ) {
-    if (!selectedNodeId || isReadOnly) return;
+    if (!configNodeId || isReadOnly) return;
     setNodes((prev) =>
       prev.map((n) => {
-        if (n.id !== selectedNodeId) return n;
+        if (n.id !== configNodeId) return n;
         const nextIfs = (n.interfaces || []).map((iface) =>
           iface.name === ifName ? { ...iface, ...patch } : iface
         );
@@ -635,23 +749,21 @@ export default function NetworkSimulatorClient({
     );
   }
 
-  // Tambah Slot FastEthernet pada Router (tab Config)
   function handleAddRouterSlot() {
-    if (!selectedNodeId || isReadOnly) return;
+    if (!configNodeId || isReadOnly) return;
     setNodes((prev) =>
       prev.map((n) => {
-        if (n.id !== selectedNodeId || n.type !== "router") return n;
+        if (n.id !== configNodeId || n.type !== "router") return n;
         const existing = n.interfaces || [];
         if (existing.length >= 8) {
           alert("Maksimal 8 slot FastEthernet pada 1 Router.");
           return n;
         }
-        const nextIdx = existing.length;
         return {
           ...n,
           interfaces: [
             ...existing,
-            { name: `fa0/${nextIdx}`, ip: "", mask: "255.255.255.0", up: false },
+            { name: `fa0/${existing.length}`, ip: "", mask: "255.255.255.0", up: false },
           ],
         };
       })
@@ -659,10 +771,10 @@ export default function NetworkSimulatorClient({
   }
 
   function handleRemoveLastRouterSlot() {
-    if (!selectedNodeId || isReadOnly) return;
+    if (!configNodeId || isReadOnly) return;
     setNodes((prev) =>
       prev.map((n) => {
-        if (n.id !== selectedNodeId || n.type !== "router") return n;
+        if (n.id !== configNodeId || n.type !== "router") return n;
         const existing = n.interfaces || [];
         if (existing.length <= 2) return n;
         return { ...n, interfaces: existing.slice(0, -1) };
@@ -670,17 +782,16 @@ export default function NetworkSimulatorClient({
     );
   }
 
-  // Mode DHCP vs Statis pada PC, Laptop, Ponsel
   function handleSetIpMode(targetMode: "static" | "dhcp") {
-    if (!selectedNodeId || isReadOnly) return;
+    if (!configNodeId || isReadOnly) return;
     if (targetMode === "static") {
-      updateSelectedNode({ ipMode: "static" });
+      updateConfigNode({ ipMode: "static" });
       setDhcpStatusMsg(null);
       return;
     }
 
-    const lease = requestDhcpLease({ nodes, links }, selectedNodeId);
-    updateSelectedNode({
+    const lease = requestDhcpLease({ nodes, links }, configNodeId);
+    updateConfigNode({
       ipMode: "dhcp",
       ip: lease.ip,
       mask: lease.mask,
@@ -689,26 +800,43 @@ export default function NetworkSimulatorClient({
     setDhcpStatusMsg(lease.message);
   }
 
-  // --- CLI SIMULATOR (PC/Laptop/Ponsel Command Prompt & Cisco IOS Router) ---
+  // --- CISCO IOS CLI STATE MACHINE (TANPA /help) ---
+  function getCiscoState(nodeId: string): CiscoCliState {
+    return ciscoStates[nodeId] || { mode: "user", iface: null };
+  }
+
+  function getCiscoPrompt(node: NetNode): string {
+    if (node.type !== "router") return `${node.label}>`;
+    const st = getCiscoState(node.id);
+    switch (st.mode) {
+      case "user":
+        return `${node.label}>`;
+      case "priv":
+        return `${node.label}#`;
+      case "config":
+        return `${node.label}(config)#`;
+      case "config-if":
+        return `${node.label}(config-if)#`;
+    }
+  }
+
   function handleCliSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedNodeId || !cliInput.trim()) return;
-    const node = nodes.find((n) => n.id === selectedNodeId);
+    if (!configNodeId || !cliInput.trim()) return;
+    const node = nodes.find((n) => n.id === configNodeId);
     if (!node) return;
 
     const rawCmd = cliInput.trim();
     const parts = rawCmd.split(/\s+/);
     const cmd = parts[0].toLowerCase();
+    const lower = rawCmd.toLowerCase();
+    const prompt = getCiscoPrompt(node);
     setCliInput("");
 
     const appendCli = (lines: string[]) => {
       setCliHistory((prev) => ({
         ...prev,
-        [node.id]: [
-          ...(prev[node.id] || []),
-          `${node.label}${cliInterface ? `(${cliInterface})` : ""}> ${rawCmd}`,
-          ...lines,
-        ],
+        [node.id]: [...(prev[node.id] || []), `${prompt} ${rawCmd}`, ...lines],
       }));
     };
 
@@ -717,128 +845,211 @@ export default function NetworkSimulatorClient({
       return;
     }
 
-    if (cmd === "help") {
-      const slotNames = (node.interfaces || []).map((i) => i.name).join(", ");
-      appendCli(
-        node.type === "router"
-          ? [
-              "Perintah Router CLI (Setting IP Router hanya di CLI):",
-              "  enable                        - masuk privileged mode",
-              "  conf t                        - masuk global config mode",
-              `  int <slot>                    - pilih slot (${slotNames || "fa0/0, fa0/1"})`,
-              "  ip address <ip> <mask>        - atur IP & Subnet Mask",
-              "  no shutdown / shutdown        - aktifkan / matikan interface",
-              "  exit                          - keluar dari mode interface",
-              "  show ip int brief             - lihat status semua slot",
-              "  ping <ip>                     - uji konektivitas ICMP",
-              "  clear                         - bersihkan layar",
-            ]
-          : [
-              "Perintah Terminal:",
-              "  ipconfig                      - tampilkan konfigurasi IP",
-              "  ping <ip>                     - kirim paket ICMP ke IP tujuan",
-              "  clear                         - bersihkan layar",
-            ]
-      );
+    // Hilangkan help / /help sesuai permintaan
+    if (cmd === "help" || cmd === "/help" || cmd === "?") {
+      appendCli(["% Invalid input detected at '^' marker."]);
       return;
     }
 
-    if (cmd === "ping" && parts[1]) {
-      runPingTest(node.id, parts[1]);
-      return;
-    }
-
-    if (cmd === "ipconfig" && node.type !== "router") {
-      appendCli([
-        `Host Name . . . . : ${node.label}`,
-        `IP Mode . . . . . : ${(node.ipMode || "static").toUpperCase()}`,
-        `IPv4 Address. . . : ${node.ip || "(belum diatur)"}`,
-        `Subnet Mask . . . : ${node.mask || "-"}`,
-        `Default Gateway . : ${node.gateway || "(belum diatur)"}`,
-      ]);
-      return;
-    }
-
-    if (node.type === "router") {
-      const lower = rawCmd.toLowerCase();
-      if (lower === "exit" || lower === "end") {
-        setCliInterface(null);
-        appendCli(["Keluar dari konfigurasi interface."]);
+    // PC / Laptop / Ponsel / Server Terminal
+    if (node.type !== "router") {
+      if (cmd === "ping" && parts[1]) {
+        runPingTest(node.id, parts[1]);
         return;
       }
-      if (lower.startsWith("show ip int")) {
+      if (cmd === "ipconfig") {
+        appendCli([
+          `Host Name . . . . : ${node.label}`,
+          `IP Mode . . . . . : ${(node.ipMode || "static").toUpperCase()}`,
+          `IPv4 Address. . . : ${node.ip || "(belum diatur)"}`,
+          `Subnet Mask . . . : ${node.mask || "-"}`,
+          `Default Gateway . : ${node.gateway || "(belum diatur)"}`,
+        ]);
+        return;
+      }
+      appendCli([`'${rawCmd}' is not recognized as an internal or external command.`]);
+      return;
+    }
+
+    // ROUTER: CISCO IOS CLI STATE MACHINE
+    const st = getCiscoState(node.id);
+    const setSt = (next: CiscoCliState) =>
+      setCiscoStates((prev) => ({ ...prev, [node.id]: next }));
+
+    // Mode 1: User EXEC (Router>)
+    if (st.mode === "user") {
+      if (cmd === "enable" || cmd === "en") {
+        setSt({ mode: "priv", iface: null });
+        appendCli([]);
+        return;
+      }
+      if (cmd === "ping" && parts[1]) {
+        runPingTest(node.id, parts[1]);
+        return;
+      }
+      if (lower.startsWith("show ip int") || lower.startsWith("sh ip int")) {
         const rows = (node.interfaces || []).map(
           (i) =>
-            `${i.name.padEnd(8)} ${(i.ip || "unassigned").padEnd(16)} ${
+            `${i.name.padEnd(10)} ${(i.ip || "unassigned").padEnd(16)} ${
               i.up ? "up / up" : "administratively down"
             }`
         );
-        appendCli(["Interface IP-Address       Status", ...rows]);
+        appendCli(["Interface  IP-Address       Status", ...rows]);
         return;
       }
-      if ((cmd === "int" || cmd === "interface") && parts[1]) {
-        const targetIf = parts[1].toLowerCase().replace(/^fastethernet/, "fa");
-        const found = (node.interfaces || []).find((i) => i.name === targetIf);
+      appendCli(["% Invalid input detected at '^' marker."]);
+      return;
+    }
+
+    // Mode 2: Privileged EXEC (Router#)
+    if (st.mode === "priv") {
+      if (lower === "configure terminal" || lower === "conf t" || lower === "config t") {
+        setSt({ mode: "config", iface: null });
+        appendCli(["Enter configuration commands, one per line. End with CNTL/Z."]);
+        return;
+      }
+      if (cmd === "disable" || cmd === "exit") {
+        setSt({ mode: "user", iface: null });
+        appendCli([]);
+        return;
+      }
+      if (cmd === "ping" && parts[1]) {
+        runPingTest(node.id, parts[1]);
+        return;
+      }
+      if (cmd === "write" || cmd === "wr" || lower === "copy running-config startup-config") {
+        appendCli(["Building configuration...", "[OK]"]);
+        return;
+      }
+      if (lower.startsWith("show ip int") || lower.startsWith("sh ip int")) {
+        const rows = (node.interfaces || []).map(
+          (i) =>
+            `${i.name.padEnd(10)} ${(i.ip || "unassigned").padEnd(16)} ${
+              i.up ? "up / up" : "administratively down"
+            }`
+        );
+        appendCli(["Interface  IP-Address       Status", ...rows]);
+        return;
+      }
+      if (lower === "show running-config" || lower === "sh run") {
+        const lines = [`hostname ${node.label}`, "!"];
+        (node.interfaces || []).forEach((i) => {
+          lines.push(`interface FastEthernet${i.name.replace("fa", "")}`);
+          lines.push(i.ip ? ` ip address ${i.ip} ${i.mask}` : " no ip address");
+          lines.push(i.up ? " no shutdown" : " shutdown");
+          lines.push("!");
+        });
+        appendCli(lines);
+        return;
+      }
+      appendCli(["% Invalid input detected at '^' marker."]);
+      return;
+    }
+
+    // Mode 3: Global Configuration (Router(config)#)
+    if (st.mode === "config") {
+      if (cmd === "exit" || cmd === "end") {
+        setSt({ mode: "priv", iface: null });
+        appendCli([]);
+        return;
+      }
+      if (cmd === "hostname" && parts[1]) {
+        if (!isReadOnly) updateConfigNode({ label: parts[1] });
+        appendCli([]);
+        return;
+      }
+      if ((cmd === "interface" || cmd === "int") && parts[1]) {
+        const normalized = parts[1].toLowerCase().replace(/^fastethernet/, "fa");
+        const found = (node.interfaces || []).find((i) => i.name === normalized);
         if (!found) {
-          const avail = (node.interfaces || []).map((i) => i.name).join(", ");
-          appendCli([
-            `% Invalid interface '${parts[1]}'. Slot tersedia: ${avail}. (Tambahkan slot di tab Config jika perlu)`,
-          ]);
+          appendCli(["% Invalid interface type and number"]);
         } else {
-          setCliInterface(found.name);
-          appendCli([`Masuk konfigurasi interface ${found.name}`]);
+          setSt({ mode: "config-if", iface: found.name });
+          appendCli([]);
         }
         return;
       }
-      if (lower.startsWith("ip address") && parts[2] && parts[3]) {
-        if (!cliInterface) {
-          appendCli(["% Pilih interface dulu, contoh: int fa0/0"]);
-          return;
-        }
+      if (lower.startsWith("do show ip int") || lower.startsWith("do sh ip int")) {
+        const rows = (node.interfaces || []).map(
+          (i) =>
+            `${i.name.padEnd(10)} ${(i.ip || "unassigned").padEnd(16)} ${
+              i.up ? "up / up" : "administratively down"
+            }`
+        );
+        appendCli(["Interface  IP-Address       Status", ...rows]);
+        return;
+      }
+      appendCli(["% Invalid input detected at '^' marker."]);
+      return;
+    }
+
+    // Mode 4: Interface Configuration (Router(config-if)#)
+    if (st.mode === "config-if") {
+      if (cmd === "exit") {
+        setSt({ mode: "config", iface: null });
+        appendCli([]);
+        return;
+      }
+      if (cmd === "end") {
+        setSt({ mode: "priv", iface: null });
+        appendCli([]);
+        return;
+      }
+      if (
+        (lower.startsWith("ip address ") || lower.startsWith("ip add ")) &&
+        parts[2] &&
+        parts[3]
+      ) {
         if (isReadOnly) {
-          appendCli(["% Mode read-only."]);
+          appendCli(["% Read-only mode."]);
           return;
         }
         if (!isValidIpv4(parts[2]) || !isValidIpv4(parts[3])) {
-          appendCli(["% Format IP atau Subnet Mask tidak valid."]);
+          appendCli(["% Bad IP address or subnet mask."]);
           return;
         }
-        updateRouterInterface(cliInterface, { ip: parts[2], mask: parts[3] });
-        appendCli([`IP ${parts[2]} ${parts[3]} diterapkan pada ${cliInterface}.`]);
+        if (st.iface) {
+          updateRouterInterface(st.iface, { ip: parts[2], mask: parts[3] });
+        }
+        appendCli([]);
         return;
       }
       if (lower === "no shutdown" || lower === "no sh") {
-        if (!cliInterface) {
-          appendCli(["% Pilih interface dulu, contoh: int fa0/0"]);
-          return;
+        if (!isReadOnly && st.iface) {
+          updateRouterInterface(st.iface, { up: true });
         }
-        if (!isReadOnly) updateRouterInterface(cliInterface, { up: true });
-        appendCli([`%LINK-3-UPDOWN: Interface ${cliInterface}, changed state to up`]);
+        appendCli([
+          `%LINK-5-CHANGED: Interface FastEthernet${(st.iface || "").replace(
+            "fa",
+            ""
+          )}, changed state to up`,
+        ]);
         return;
       }
       if (lower === "shutdown" || lower === "sh") {
-        if (!cliInterface) {
-          appendCli(["% Pilih interface dulu, contoh: int fa0/0"]);
-          return;
+        if (!isReadOnly && st.iface) {
+          updateRouterInterface(st.iface, { up: false });
         }
-        if (!isReadOnly) updateRouterInterface(cliInterface, { up: false });
-        appendCli([`%LINK-5-CHANGED: Interface ${cliInterface}, changed state to down`]);
+        appendCli([
+          `%LINK-5-CHANGED: Interface FastEthernet${(st.iface || "").replace(
+            "fa",
+            ""
+          )}, changed state to administratively down`,
+        ]);
         return;
       }
-      if (lower === "enable" || lower === "conf t" || lower === "configure terminal") {
-        appendCli(["OK. Ketik 'int fa0/0' untuk mengonfigurasi interface."]);
-        return;
-      }
+      appendCli(["% Invalid input detected at '^' marker."]);
     }
-
-    appendCli([`Perintah '${rawCmd}' tidak dikenali. Ketik 'help' untuk daftar perintah.`]);
   }
 
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
+  const configNode = nodes.find((n) => n.id === configNodeId) || null;
   const isClientEndDevice =
-    selectedNode?.type === "pc" ||
-    selectedNode?.type === "laptop" ||
-    selectedNode?.type === "phone";
+    configNode?.type === "pc" ||
+    configNode?.type === "laptop" ||
+    configNode?.type === "phone";
+
+  const minsLeft = Math.floor(secondsLeft / 60);
+  const secsLeft = secondsLeft % 60;
 
   function renderDeviceIcon(type: NetDeviceType) {
     switch (type) {
@@ -873,7 +1084,7 @@ export default function NetworkSimulatorClient({
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5">
           <div>
             <span className="px-2.5 py-0.5 rounded-full bg-cyan-50 text-cyan-800 text-xs font-bold">
-              Praktikum Simulasi Jaringan
+              Praktikum Simulasi Jaringan · {assessment.duration_minutes || 60} Menit
             </span>
             <h1 className="text-2xl font-bold text-slate-900 mt-2">{assessment.title}</h1>
             {assessment.description && (
@@ -894,13 +1105,12 @@ export default function NetworkSimulatorClient({
             </p>
             <ul className="list-disc pl-4 space-y-1">
               <li>
-                Praktikum dikerjakan dalam <strong>Mode Layar Penuh (Fullscreen)</strong> seperti
-                pada Quiz (anti split-screen / dual window).
+                Praktikum dikerjakan dalam <strong>Mode Layar Penuh</strong>. Untuk keluar
+                layar penuh gunakan tombol <strong>Ctrl + Esc</strong>.
               </li>
               <li>
-                Pilih jenis kabel yang tepat (<strong>Straight</strong>,{" "}
-                <strong>Cross-Over</strong>, atau <strong>Wireless</strong>). Setting IP Router
-                hanya dilakukan di <strong>CLI</strong>.
+                <strong>Double-klik / double-tap</strong> perangkat untuk membuka konfigurasi
+                atau CLI Cisco IOS.
               </li>
               <li>
                 Pekerjaan <strong>tersimpan otomatis setiap 30 detik</strong> dan tersedia tombol{" "}
@@ -915,7 +1125,7 @@ export default function NetworkSimulatorClient({
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             <Maximize2 className="w-4 h-4" />
-            Masuk Layar Penuh &amp; Buka Simulator Jaringan
+            Masuk Layar Penuh &amp; Mulai Praktikum
           </button>
         </div>
       </div>
@@ -923,7 +1133,7 @@ export default function NetworkSimulatorClient({
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] min-h-[620px] bg-slate-100 rounded-2xl border border-slate-200 overflow-hidden relative">
+    <div className="flex flex-col h-[calc(100vh-2rem)] min-h-[600px] bg-slate-100 rounded-2xl border border-slate-200 overflow-hidden relative">
       {/* OVERLAY PEMBLOKIR SPLIT-SCREEN / KELUAR FULLSCREEN */}
       {splitScreenBlocked && (
         <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6">
@@ -951,8 +1161,8 @@ export default function NetworkSimulatorClient({
       )}
 
       {/* TOP HEADER BAR */}
-      <div className="bg-slate-900 text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="bg-slate-900 text-white px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Link
             href={
               mode === "review"
@@ -993,16 +1203,31 @@ export default function NetworkSimulatorClient({
             </p>
             <p className="text-[11px] text-slate-400 truncate">
               {lastSavedAt
-                ? `Tersimpan otomatis: ${new Date(lastSavedAt).toLocaleTimeString("id-ID")}`
-                : "Auto-save aktif setiap 30 detik"}
+                ? `Tersimpan: ${new Date(lastSavedAt).toLocaleTimeString("id-ID")}`
+                : "Auto-save 30 dtk"}{" "}
+              · Ctrl+Esc keluar layar penuh
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Timer Praktikum Jaringan */}
+          {mode === "student" && !submitted && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold font-mono ${
+                secondsLeft < 300
+                  ? "bg-red-600 text-white"
+                  : "bg-indigo-500/25 text-indigo-200"
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              {String(minsLeft).padStart(2, "0")}:{String(secsLeft).padStart(2, "0")}
+            </span>
+          )}
+
           {mode === "student" && (
             <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold ${
                 tabSwitchCount > 0
                   ? "bg-red-500/20 text-red-300"
                   : "bg-emerald-500/20 text-emerald-300"
@@ -1058,7 +1283,7 @@ export default function NetworkSimulatorClient({
           {submitted && mode === "student" && (
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-bold">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              Sudah Dikumpulkan
+              Terkumpul
               {initialSubmission?.grade !== null &&
                 initialSubmission?.grade !== undefined &&
                 ` · Nilai: ${initialSubmission.grade}`}
@@ -1067,10 +1292,9 @@ export default function NetworkSimulatorClient({
         </div>
       </div>
 
-      {/* TOOLBAR PERANGKAT & PILIHAN KABEL MANUAL */}
+      {/* TOOLBAR PERANGKAT, KABEL & ZOOM */}
       <div className="bg-white border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Alat Interaksi */}
           <button
             type="button"
             onClick={() => {
@@ -1087,7 +1311,6 @@ export default function NetworkSimulatorClient({
             <MousePointer2 className="w-3.5 h-3.5" /> Pilih
           </button>
 
-          {/* 3 PILIHAN KABEL MANUAL: STRAIGHT, CROSS, WIRELESS */}
           {!isReadOnly && (
             <>
               <button
@@ -1102,7 +1325,6 @@ export default function NetworkSimulatorClient({
                     ? "bg-slate-900 text-white"
                     : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                 }`}
-                title="Kabel Straight-Through (perangkat berbeda layer)"
               >
                 <Cable className="w-3.5 h-3.5" /> Straight
               </button>
@@ -1118,7 +1340,6 @@ export default function NetworkSimulatorClient({
                     ? "bg-amber-600 text-white"
                     : "bg-amber-50 text-amber-800 hover:bg-amber-100"
                 }`}
-                title="Kabel Cross-Over (perangkat sejenis/sama layer)"
               >
                 <Cable className="w-3.5 h-3.5" /> Cross
               </button>
@@ -1134,7 +1355,6 @@ export default function NetworkSimulatorClient({
                     ? "bg-sky-600 text-white"
                     : "bg-sky-50 text-sky-700 hover:bg-sky-100"
                 }`}
-                title="Koneksi Wireless (AP ↔ Laptop / Ponsel)"
               >
                 <Wifi className="w-3.5 h-3.5" /> Wireless
               </button>
@@ -1177,7 +1397,6 @@ export default function NetworkSimulatorClient({
 
           {!isReadOnly && <div className="w-px h-5 bg-slate-300 mx-0.5" />}
 
-          {/* Tambah Perangkat: PC, Laptop, Ponsel, Switch, Router, Server, AP */}
           {!isReadOnly && (
             <>
               <button
@@ -1233,23 +1452,32 @@ export default function NetworkSimulatorClient({
           )}
         </div>
 
-        <div className="text-[11px] text-slate-500">
-          {isCableTool &&
-            (cableStartId
-              ? "Klik perangkat tujuan untuk menyambungkan..."
-              : `Mode ${
-                  tool === "cable_straight"
-                    ? "Kabel Straight"
-                    : tool === "cable_cross"
-                    ? "Kabel Cross-Over"
-                    : "Wireless"
-                }: klik perangkat pertama`)}
-          {tool === "pdu" &&
-            (pduStartId
-              ? "Klik perangkat tujuan untuk mengirim Ping..."
-              : "Klik perangkat sumber pengirim Ping")}
-          {tool === "delete" && "Klik perangkat atau kabel untuk menghapus"}
-          {tool === "select" && `${nodes.length} perangkat · ${links.length} koneksi`}
+        {/* Kontrol Zoom In / Zoom Out */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+            title="Zoom Out"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-mono font-bold text-slate-700 cursor-pointer"
+            title="Reset Zoom 100%"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(1.75, Number((z + 0.15).toFixed(2))))}
+            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+            title="Zoom In"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
@@ -1260,11 +1488,11 @@ export default function NetworkSimulatorClient({
         </div>
       )}
 
-      {/* BODY: SIDEBAR SOAL + KANVAS + INSPECTOR */}
+      {/* BODY: SIDEBAR SOAL + KANVAS SCROLLABLE & ZOOMABLE + INSPECTOR (DOUBLE CLICK) */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* SIDEBAR KIRI: SOAL & INSTRUKSI DARI DOSEN */}
+        {/* SIDEBAR KIRI: SOAL & INSTRUKSI DARI DOSEN (TANPA LEGENDA KONEKSI) */}
         {sidebarOpen && (
-          <aside className="w-72 bg-white border-r border-slate-200 flex flex-col shrink-0 overflow-hidden">
+          <aside className="w-68 bg-white border-r border-slate-200 flex flex-col shrink-0 overflow-hidden">
             <div className="px-4 py-3 bg-indigo-50 border-b border-indigo-100 flex items-center gap-2">
               <FileText className="w-4 h-4 text-indigo-700" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900">
@@ -1281,28 +1509,13 @@ export default function NetworkSimulatorClient({
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 whitespace-pre-wrap text-slate-800 leading-relaxed">
                 {assessment.lab_instructions ||
-                  "Rancang topologi jaringan, pilih kabel yang tepat (Straight/Cross/Wireless), atur IP di PC/Laptop/Ponsel (Statis/DHCP) & Router (via CLI), lalu uji Ping."}
+                  "Rancang topologi jaringan, pilih kabel yang tepat, double-klik perangkat untuk konfigurasi/CLI, lalu uji Ping."}
               </div>
 
-              {/* Legenda Kabel */}
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[11px]">
-                <p className="font-bold text-slate-700 uppercase">Legenda Koneksi</p>
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-0.5 bg-slate-800 inline-block" /> Straight (beda layer)
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-0.5 border-t-2 border-dashed border-amber-600 inline-block" />{" "}
-                  Cross-Over (sama layer)
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-0.5 border-t-2 border-dotted border-sky-500 inline-block" />{" "}
-                  Wireless (AP ↔ Laptop/Ponsel)
-                </div>
-                <div className="flex items-center gap-2 pt-1 text-slate-500">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Valid ·{" "}
-                  <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" /> Kabel Salah
-                </div>
-              </div>
+              <p className="text-[11px] text-slate-500">
+                * <strong>Double-klik / double-tap</strong> perangkat di kanvas untuk membuka
+                Config atau CLI.
+              </p>
 
               {/* Log Pengujian Ping */}
               <div className="space-y-2 pt-2 border-t border-slate-200">
@@ -1337,185 +1550,218 @@ export default function NetworkSimulatorClient({
           </aside>
         )}
 
-        {/* KANVAS TOPOLOGI INTERAKTIF */}
+        {/* KANVAS TOPOLOGI: SCROLL ATAS-BAWAH & KIRI-KANAN + ZOOM */}
         <div
-          ref={canvasRef}
-          onMouseMove={handleCanvasMouseMove}
-          onMouseUp={handleCanvasMouseUp}
-          onMouseLeave={handleCanvasMouseUp}
+          ref={scrollContainerRef}
           onClick={() => {
             if (tool === "select") setSelectedNodeId(null);
           }}
-          className="flex-1 relative overflow-hidden bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] select-none"
+          className="flex-1 overflow-auto relative bg-slate-100 select-none"
         >
-          {/* SVG KABEL & ANIMASI PAKET */}
-          <svg className="absolute inset-0 w-full h-full pointer-events-none">
-            {links.map((link) => {
-              const src = nodes.find((n) => n.id === link.sourceId);
-              const tgt = nodes.find((n) => n.id === link.targetId);
-              if (!src || !tgt) return null;
+          <div
+            style={{
+              width: CANVAS_W * zoom,
+              height: CANVAS_H * zoom,
+              position: "relative",
+            }}
+          >
+            <div
+              ref={canvasSurfaceRef}
+              style={{
+                width: CANVAS_W,
+                height: CANVAS_H,
+                transform: `scale(${zoom})`,
+                transformOrigin: "0 0",
+              }}
+              className="relative bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px]"
+            >
+              {/* SVG KABEL & ANIMASI PAKET */}
+              <svg
+                width={CANVAS_W}
+                height={CANVAS_H}
+                className="absolute inset-0 pointer-events-none"
+              >
+                {links.map((link) => {
+                  const src = nodes.find((n) => n.id === link.sourceId);
+                  const tgt = nodes.find((n) => n.id === link.targetId);
+                  if (!src || !tgt) return null;
 
-              const cableValid = validateCableConnection(
-                src.type,
-                tgt.type,
-                link.cableType
-              ).valid;
+                  const cableValid = validateCableConnection(
+                    src.type,
+                    tgt.type,
+                    link.cableType
+                  ).valid;
 
-              const strokeColor =
-                link.cableType === "wireless"
-                  ? "#0284c7"
-                  : link.cableType === "crossover"
-                  ? "#d97706"
-                  : "#1e293b";
+                  const strokeColor =
+                    link.cableType === "wireless"
+                      ? "#0284c7"
+                      : link.cableType === "crossover"
+                      ? "#d97706"
+                      : "#1e293b";
 
-              const dashArray =
-                link.cableType === "wireless"
-                  ? "3 5"
-                  : link.cableType === "crossover"
-                  ? "7 4"
-                  : undefined;
+                  const dashArray =
+                    link.cableType === "wireless"
+                      ? "3 5"
+                      : link.cableType === "crossover"
+                      ? "7 4"
+                      : undefined;
 
-              const dotColor = cableValid ? "#22c55e" : "#ef4444";
+                  const dotColor = cableValid ? "#22c55e" : "#ef4444";
 
-              return (
-                <g key={link.id}>
-                  <line
-                    x1={src.x}
-                    y1={src.y}
-                    x2={tgt.x}
-                    y2={tgt.y}
-                    stroke={cableValid ? strokeColor : "#ef4444"}
+                  return (
+                    <g key={link.id}>
+                      <line
+                        x1={src.x}
+                        y1={src.y}
+                        x2={tgt.x}
+                        y2={tgt.y}
+                        stroke={cableValid ? strokeColor : "#ef4444"}
+                        strokeWidth={2.5}
+                        strokeDasharray={dashArray}
+                        className={
+                          tool === "delete"
+                            ? "pointer-events-auto cursor-pointer hover:stroke-red-600"
+                            : ""
+                        }
+                        onClick={(e) => {
+                          if (tool === "delete" && !isReadOnly) {
+                            e.stopPropagation();
+                            setLinks((prev) => prev.filter((l) => l.id !== link.id));
+                          }
+                        }}
+                      />
+                      <circle
+                        cx={src.x + (tgt.x - src.x) * 0.22}
+                        cy={src.y + (tgt.y - src.y) * 0.22}
+                        r={4}
+                        fill={dotColor}
+                      />
+                      <circle
+                        cx={tgt.x + (src.x - tgt.x) * 0.22}
+                        cy={tgt.y + (src.y - tgt.y) * 0.22}
+                        r={4}
+                        fill={dotColor}
+                      />
+                    </g>
+                  );
+                })}
+
+                {packetAnim.visible && (
+                  <circle
+                    cx={packetAnim.x}
+                    cy={packetAnim.y}
+                    r={9}
+                    fill={packetAnim.success ? "#10b981" : "#ef4444"}
+                    stroke="#ffffff"
                     strokeWidth={2.5}
-                    strokeDasharray={dashArray}
-                    className={
-                      tool === "delete"
-                        ? "pointer-events-auto cursor-pointer hover:stroke-red-600"
-                        : ""
-                    }
+                  />
+                )}
+              </svg>
+
+              {/* PERANGKAT (NODES) — TOUCH DRAG + DOUBLE CLICK TO CONFIG */}
+              {nodes.map((node) => {
+                const isSelected = selectedNodeId === node.id || configNodeId === node.id;
+                const isSourceActive = cableStartId === node.id || pduStartId === node.id;
+                const ips = getNodeAllIps(node);
+                const displayIp =
+                  node.type === "router"
+                    ? ips
+                        .filter((i) => i.ip)
+                        .map((i) => `${i.port}:${i.ip}${i.up ? "" : "(down)"}`)
+                        .join(" | ")
+                    : node.ip;
+
+                const iconBg: Record<NetDeviceType, string> = {
+                  pc: "bg-indigo-600 text-white",
+                  laptop: "bg-violet-600 text-white",
+                  phone: "bg-pink-600 text-white",
+                  server: "bg-slate-800 text-white",
+                  switch: "bg-emerald-600 text-white",
+                  router: "bg-amber-600 text-white",
+                  ap: "bg-sky-600 text-white",
+                };
+
+                return (
+                  <div
+                    key={node.id}
+                    style={{ left: node.x, top: node.y }}
+                    onPointerDown={(e) => handlePointerDownNode(e, node)}
+                    onPointerMove={(e) => handlePointerMoveNode(e, node)}
+                    onPointerUp={handlePointerUpNode}
+                    onPointerCancel={handlePointerUpNode}
                     onClick={(e) => {
-                      if (tool === "delete" && !isReadOnly) {
-                        e.stopPropagation();
-                        setLinks((prev) => prev.filter((l) => l.id !== link.id));
+                      e.stopPropagation();
+                      handleNodeClick(node);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      if (tool === "select") {
+                        openDeviceConfig(node);
                       }
                     }}
-                  />
-                  <circle
-                    cx={src.x + (tgt.x - src.x) * 0.22}
-                    cy={src.y + (tgt.y - src.y) * 0.22}
-                    r={4}
-                    fill={dotColor}
-                  />
-                  <circle
-                    cx={tgt.x + (src.x - tgt.x) * 0.22}
-                    cy={tgt.y + (src.y - tgt.y) * 0.22}
-                    r={4}
-                    fill={dotColor}
-                  />
-                </g>
-              );
-            })}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer touch-none ${
+                      tool === "select" && !isReadOnly
+                        ? "cursor-grab active:cursor-grabbing"
+                        : ""
+                    }`}
+                  >
+                    <div
+                      className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-md transition ${
+                        iconBg[node.type]
+                      } ${
+                        isSelected
+                          ? "ring-4 ring-indigo-300 scale-105"
+                          : isSourceActive
+                          ? "ring-4 ring-emerald-400 animate-pulse"
+                          : "hover:scale-105"
+                      }`}
+                    >
+                      {renderDeviceIcon(node.type)}
+                    </div>
+                    <span className="mt-1 px-2 py-0.5 rounded bg-white/90 border border-slate-200 text-[11px] font-bold text-slate-800 shadow-xs whitespace-nowrap">
+                      {node.label}
+                    </span>
+                    {displayIp && (
+                      <span className="mt-0.5 px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px] whitespace-nowrap">
+                        {displayIp}
+                        {node.ipMode === "dhcp" ? " (DHCP)" : ""}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
 
-            {packetAnim.visible && (
-              <circle
-                cx={packetAnim.x}
-                cy={packetAnim.y}
-                r={9}
-                fill={packetAnim.success ? "#10b981" : "#ef4444"}
-                stroke="#ffffff"
-                strokeWidth={2.5}
-              />
-            )}
-          </svg>
-
-          {/* PERANGKAT (NODES) */}
-          {nodes.map((node) => {
-            const isSelected = selectedNodeId === node.id;
-            const isSourceActive = cableStartId === node.id || pduStartId === node.id;
-            const ips = getNodeAllIps(node);
-            const displayIp =
-              node.type === "router"
-                ? ips
-                    .filter((i) => i.ip)
-                    .map((i) => `${i.port}:${i.ip}${i.up ? "" : "(down)"}`)
-                    .join(" | ")
-                : node.ip;
-
-            const iconBg: Record<NetDeviceType, string> = {
-              pc: "bg-indigo-600 text-white",
-              laptop: "bg-violet-600 text-white",
-              phone: "bg-pink-600 text-white",
-              server: "bg-slate-800 text-white",
-              switch: "bg-emerald-600 text-white",
-              router: "bg-amber-600 text-white",
-              ap: "bg-sky-600 text-white",
-            };
-
-            return (
-              <div
-                key={node.id}
-                style={{ left: node.x, top: node.y }}
-                onMouseDown={(e) => handleMouseDownNode(e, node)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleNodeClick(node);
-                }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer group ${
-                  tool === "select" && !isReadOnly ? "cursor-grab active:cursor-grabbing" : ""
-                }`}
-              >
-                <div
-                  className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-md transition ${
-                    iconBg[node.type]
-                  } ${
-                    isSelected
-                      ? "ring-4 ring-indigo-300 scale-105"
-                      : isSourceActive
-                      ? "ring-4 ring-emerald-400 animate-pulse"
-                      : "hover:scale-105"
-                  }`}
-                >
-                  {renderDeviceIcon(node.type)}
+              {nodes.length === 0 && (
+                <div className="absolute left-12 top-16 pointer-events-none">
+                  <div className="bg-white/90 border border-slate-200 rounded-2xl p-6 text-center max-w-sm shadow-xs">
+                    <Network className="w-10 h-10 text-indigo-400 mx-auto mb-2" />
+                    <p className="font-bold text-slate-800 text-sm">Kanvas Topologi Kosong</p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Tambahkan perangkat di toolbar atas, geser untuk mengatur posisi, dan{" "}
+                      <strong>double-klik</strong> perangkat untuk membuka Config / CLI.
+                    </p>
+                  </div>
                 </div>
-                <span className="mt-1 px-2 py-0.5 rounded bg-white/90 border border-slate-200 text-[11px] font-bold text-slate-800 shadow-xs whitespace-nowrap">
-                  {node.label}
-                </span>
-                {displayIp && (
-                  <span className="mt-0.5 px-1.5 py-0.5 rounded bg-slate-900/80 text-white font-mono text-[10px] whitespace-nowrap">
-                    {displayIp}
-                    {node.ipMode === "dhcp" ? " (DHCP)" : ""}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-
-          {nodes.length === 0 && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="bg-white/90 border border-slate-200 rounded-2xl p-6 text-center max-w-sm shadow-xs">
-                <Network className="w-10 h-10 text-indigo-400 mx-auto mb-2" />
-                <p className="font-bold text-slate-800 text-sm">Kanvas Topologi Kosong</p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Tambahkan perangkat (<strong>+PC, +Laptop, +Ponsel, +Switch, +Router, +Server, +AP</strong>)
-                  lalu pilih jenis kabel (<strong>Straight / Cross / Wireless</strong>) di toolbar atas.
-                </p>
-              </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
 
-        {/* PANEL INSPECTOR KANAN (CONFIG & CLI PERANGKAT TERPILIH) */}
-        {selectedNode && (
+        {/* PANEL INSPECTOR KANAN (HANYA TERBUKA SAAT DOUBLE-KLIK / DOUBLE-TAP PERANGKAT) */}
+        {configNode && (
           <aside className="w-80 bg-white border-l border-slate-200 flex flex-col shrink-0 overflow-hidden">
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <p className="font-bold text-slate-900 text-sm">{selectedNode.label}</p>
-                <p className="text-[11px] text-slate-500 uppercase">{selectedNode.type}</p>
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-bold text-slate-900 text-sm truncate">
+                  {configNode.label}
+                </p>
+                <p className="text-[11px] text-slate-500 uppercase">{configNode.type}</p>
               </div>
-              <div className="flex gap-1">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => setInspectorTab("gui")}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                     inspectorTab === "gui"
                       ? "bg-indigo-600 text-white"
                       : "bg-slate-200 text-slate-700"
@@ -1524,12 +1770,12 @@ export default function NetworkSimulatorClient({
                   <Sliders className="w-3 h-3" /> Config
                 </button>
                 {(isClientEndDevice ||
-                  selectedNode.type === "server" ||
-                  selectedNode.type === "router") && (
+                  configNode.type === "server" ||
+                  configNode.type === "router") && (
                   <button
                     type="button"
                     onClick={() => setInspectorTab("cli")}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
                       inspectorTab === "cli"
                         ? "bg-slate-900 text-white"
                         : "bg-slate-200 text-slate-700"
@@ -1538,6 +1784,14 @@ export default function NetworkSimulatorClient({
                     <Terminal className="w-3 h-3" /> CLI
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setConfigNodeId(null)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 cursor-pointer"
+                  title="Tutup Panel Konfigurasi"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
@@ -1550,8 +1804,8 @@ export default function NetworkSimulatorClient({
                   <input
                     type="text"
                     disabled={isReadOnly}
-                    value={selectedNode.label}
-                    onChange={(e) => updateSelectedNode({ label: e.target.value })}
+                    value={configNode.label}
+                    onChange={(e) => updateConfigNode({ label: e.target.value })}
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs disabled:bg-slate-100"
                   />
                 </div>
@@ -1567,9 +1821,9 @@ export default function NetworkSimulatorClient({
                         <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-800">
                           <input
                             type="radio"
-                            name={`ipmode_${selectedNode.id}`}
+                            name={`ipmode_${configNode.id}`}
                             disabled={isReadOnly}
-                            checked={(selectedNode.ipMode || "static") === "static"}
+                            checked={(configNode.ipMode || "static") === "static"}
                             onChange={() => handleSetIpMode("static")}
                             className="accent-indigo-600"
                           />
@@ -1578,20 +1832,19 @@ export default function NetworkSimulatorClient({
                         <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-800">
                           <input
                             type="radio"
-                            name={`ipmode_${selectedNode.id}`}
+                            name={`ipmode_${configNode.id}`}
                             disabled={isReadOnly}
-                            checked={selectedNode.ipMode === "dhcp"}
+                            checked={configNode.ipMode === "dhcp"}
                             onChange={() => handleSetIpMode("dhcp")}
                             className="accent-indigo-600"
                           />
                           DHCP
                         </label>
-                        {selectedNode.ipMode === "dhcp" && !isReadOnly && (
+                        {configNode.ipMode === "dhcp" && !isReadOnly && (
                           <button
                             type="button"
                             onClick={() => handleSetIpMode("dhcp")}
                             className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold cursor-pointer hover:bg-indigo-100"
-                            title="Minta ulang IP dari DHCP"
                           >
                             <RefreshCw className="w-3 h-3" /> Request
                           </button>
@@ -1616,9 +1869,9 @@ export default function NetworkSimulatorClient({
                       </label>
                       <input
                         type="text"
-                        disabled={isReadOnly || selectedNode.ipMode === "dhcp"}
-                        value={selectedNode.ip}
-                        onChange={(e) => updateSelectedNode({ ip: e.target.value })}
+                        disabled={isReadOnly || configNode.ipMode === "dhcp"}
+                        value={configNode.ip}
+                        onChange={(e) => updateConfigNode({ ip: e.target.value })}
                         placeholder="192.168.1.10"
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
                       />
@@ -1629,9 +1882,9 @@ export default function NetworkSimulatorClient({
                       </label>
                       <input
                         type="text"
-                        disabled={isReadOnly || selectedNode.ipMode === "dhcp"}
-                        value={selectedNode.mask}
-                        onChange={(e) => updateSelectedNode({ mask: e.target.value })}
+                        disabled={isReadOnly || configNode.ipMode === "dhcp"}
+                        value={configNode.mask}
+                        onChange={(e) => updateConfigNode({ mask: e.target.value })}
                         placeholder="255.255.255.0"
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
                       />
@@ -1642,9 +1895,9 @@ export default function NetworkSimulatorClient({
                       </label>
                       <input
                         type="text"
-                        disabled={isReadOnly || selectedNode.ipMode === "dhcp"}
-                        value={selectedNode.gateway}
-                        onChange={(e) => updateSelectedNode({ gateway: e.target.value })}
+                        disabled={isReadOnly || configNode.ipMode === "dhcp"}
+                        value={configNode.gateway}
+                        onChange={(e) => updateConfigNode({ gateway: e.target.value })}
                         placeholder="192.168.1.1"
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
                       />
@@ -1653,7 +1906,7 @@ export default function NetworkSimulatorClient({
                 )}
 
                 {/* SERVER: IP STATIS + LAYANAN DHCP SERVER */}
-                {selectedNode.type === "server" && (
+                {configNode.type === "server" && (
                   <div className="space-y-3">
                     <div>
                       <label className="block font-medium text-slate-700 mb-1">
@@ -1662,8 +1915,8 @@ export default function NetworkSimulatorClient({
                       <input
                         type="text"
                         disabled={isReadOnly}
-                        value={selectedNode.ip}
-                        onChange={(e) => updateSelectedNode({ ip: e.target.value })}
+                        value={configNode.ip}
+                        onChange={(e) => updateConfigNode({ ip: e.target.value })}
                         placeholder="192.168.1.2"
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
                       />
@@ -1675,8 +1928,8 @@ export default function NetworkSimulatorClient({
                       <input
                         type="text"
                         disabled={isReadOnly}
-                        value={selectedNode.mask}
-                        onChange={(e) => updateSelectedNode({ mask: e.target.value })}
+                        value={configNode.mask}
+                        onChange={(e) => updateConfigNode({ mask: e.target.value })}
                         placeholder="255.255.255.0"
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
                       />
@@ -1688,8 +1941,8 @@ export default function NetworkSimulatorClient({
                       <input
                         type="text"
                         disabled={isReadOnly}
-                        value={selectedNode.gateway}
-                        onChange={(e) => updateSelectedNode({ gateway: e.target.value })}
+                        value={configNode.gateway}
+                        onChange={(e) => updateConfigNode({ gateway: e.target.value })}
                         placeholder="192.168.1.1"
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
                       />
@@ -1700,14 +1953,14 @@ export default function NetworkSimulatorClient({
                         <input
                           type="checkbox"
                           disabled={isReadOnly}
-                          checked={!!selectedNode.dhcpConfig?.enabled}
+                          checked={!!configNode.dhcpConfig?.enabled}
                           onChange={(e) =>
-                            updateSelectedNode({
+                            updateConfigNode({
                               dhcpConfig: {
                                 enabled: e.target.checked,
-                                startIp: selectedNode.dhcpConfig?.startIp || "192.168.1.10",
-                                mask: selectedNode.dhcpConfig?.mask || "255.255.255.0",
-                                gateway: selectedNode.dhcpConfig?.gateway || "192.168.1.1",
+                                startIp: configNode.dhcpConfig?.startIp || "192.168.1.10",
+                                mask: configNode.dhcpConfig?.mask || "255.255.255.0",
+                                gateway: configNode.dhcpConfig?.gateway || "192.168.1.1",
                               },
                             })
                           }
@@ -1715,7 +1968,7 @@ export default function NetworkSimulatorClient({
                         />
                         Aktifkan Layanan DHCP Server
                       </label>
-                      {selectedNode.dhcpConfig?.enabled && (
+                      {configNode.dhcpConfig?.enabled && (
                         <div className="space-y-2 pt-1">
                           <div>
                             <label className="block text-[11px] text-slate-600 mb-0.5">
@@ -1724,11 +1977,11 @@ export default function NetworkSimulatorClient({
                             <input
                               type="text"
                               disabled={isReadOnly}
-                              value={selectedNode.dhcpConfig.startIp}
+                              value={configNode.dhcpConfig.startIp}
                               onChange={(e) =>
-                                updateSelectedNode({
+                                updateConfigNode({
                                   dhcpConfig: {
-                                    ...selectedNode.dhcpConfig!,
+                                    ...configNode.dhcpConfig!,
                                     startIp: e.target.value,
                                   },
                                 })
@@ -1743,11 +1996,11 @@ export default function NetworkSimulatorClient({
                             <input
                               type="text"
                               disabled={isReadOnly}
-                              value={selectedNode.dhcpConfig.mask}
+                              value={configNode.dhcpConfig.mask}
                               onChange={(e) =>
-                                updateSelectedNode({
+                                updateConfigNode({
                                   dhcpConfig: {
-                                    ...selectedNode.dhcpConfig!,
+                                    ...configNode.dhcpConfig!,
                                     mask: e.target.value,
                                   },
                                 })
@@ -1762,11 +2015,11 @@ export default function NetworkSimulatorClient({
                             <input
                               type="text"
                               disabled={isReadOnly}
-                              value={selectedNode.dhcpConfig.gateway}
+                              value={configNode.dhcpConfig.gateway}
                               onChange={(e) =>
-                                updateSelectedNode({
+                                updateConfigNode({
                                   dhcpConfig: {
-                                    ...selectedNode.dhcpConfig!,
+                                    ...configNode.dhcpConfig!,
                                     gateway: e.target.value,
                                   },
                                 })
@@ -1780,29 +2033,29 @@ export default function NetworkSimulatorClient({
                   </div>
                 )}
 
-                {/* ROUTER CONFIG: HANYA UNTUK MENAMBAH SLOT FAST ETHERNET (SETTING IP HANYA DI CLI) */}
-                {selectedNode.type === "router" && (
+                {/* ROUTER CONFIG: HANYA UNTUK MENAMBAH SLOT FAST ETHERNET */}
+                {configNode.type === "router" && (
                   <div className="space-y-3 pt-1">
                     <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] space-y-1.5">
-                      <p className="font-bold">Setting IP Router Khusus di CLI</p>
+                      <p className="font-bold">Setting IP Router Khusus di CLI (Cisco IOS)</p>
                       <p>
-                        Tab <strong>Config</strong> hanya digunakan untuk menambah modul slot{" "}
-                        <strong>FastEthernet</strong>. Untuk mengatur IP Address &amp;{" "}
-                        <code>no shutdown</code>, gunakan tab <strong>CLI</strong>.
+                        Tab <strong>Config</strong> hanya untuk menambah slot{" "}
+                        <strong>FastEthernet</strong>. Konfigurasi IP dilakukan lewat tab{" "}
+                        <strong>CLI</strong>.
                       </p>
                       <button
                         type="button"
                         onClick={() => setInspectorTab("cli")}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold cursor-pointer mt-1"
                       >
-                        <Terminal className="w-3 h-3" /> Buka Terminal CLI Router
+                        <Terminal className="w-3 h-3" /> Buka CLI Router
                       </button>
                     </div>
 
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <p className="font-bold text-slate-700 uppercase text-[11px]">
-                          Slot FastEthernet ({(selectedNode.interfaces || []).length}/8)
+                          Slot FastEthernet ({(configNode.interfaces || []).length}/8)
                         </p>
                         {!isReadOnly && (
                           <button
@@ -1816,7 +2069,7 @@ export default function NetworkSimulatorClient({
                       </div>
 
                       <div className="space-y-1.5">
-                        {(selectedNode.interfaces || []).map((iface) => (
+                        {(configNode.interfaces || []).map((iface) => (
                           <div
                             key={iface.name}
                             className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between"
@@ -1842,7 +2095,7 @@ export default function NetworkSimulatorClient({
                         ))}
                       </div>
 
-                      {!isReadOnly && (selectedNode.interfaces || []).length > 2 && (
+                      {!isReadOnly && (configNode.interfaces || []).length > 2 && (
                         <button
                           type="button"
                           onClick={handleRemoveLastRouterSlot}
@@ -1850,8 +2103,8 @@ export default function NetworkSimulatorClient({
                         >
                           Hapus Slot Terakhir (
                           {
-                            (selectedNode.interfaces || [])[
-                              (selectedNode.interfaces || []).length - 1
+                            (configNode.interfaces || [])[
+                              (configNode.interfaces || []).length - 1
                             ]?.name
                           }
                           )
@@ -1861,7 +2114,7 @@ export default function NetworkSimulatorClient({
                   </div>
                 )}
 
-                {(selectedNode.type === "switch" || selectedNode.type === "ap") && (
+                {(configNode.type === "switch" || configNode.type === "ap") && (
                   <p className="text-slate-500 italic">
                     Perangkat Layer 2 meneruskan frame secara otomatis ke perangkat yang
                     terhubung dengan kabel yang valid.
@@ -1869,13 +2122,15 @@ export default function NetworkSimulatorClient({
                 )}
               </div>
             ) : (
-              /* TAB TERMINAL / CLI */
+              /* TAB TERMINAL / CISCO IOS CLI (TANPA /help) */
               <div className="flex-1 flex flex-col bg-slate-950 text-emerald-400 font-mono text-[11px] overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-3 space-y-1">
-                  <p className="text-slate-400">
-                    Terminal {selectedNode.label} — ketik &apos;help&apos; untuk daftar perintah.
+                  <p className="text-slate-500">
+                    {configNode.type === "router"
+                      ? `Cisco IOS CLI — ${configNode.label}`
+                      : `Command Prompt — ${configNode.label}`}
                   </p>
-                  {(cliHistory[selectedNode.id] || []).map((line, i) => (
+                  {(cliHistory[configNode.id] || []).map((line, i) => (
                     <p key={i} className="whitespace-pre-wrap break-words">
                       {line}
                     </p>
@@ -1886,18 +2141,12 @@ export default function NetworkSimulatorClient({
                   className="p-2 border-t border-slate-800 flex items-center gap-1.5 bg-slate-900"
                 >
                   <span className="text-emerald-500 shrink-0">
-                    {selectedNode.label}
-                    {cliInterface ? `(${cliInterface})` : ""}&gt;
+                    {getCiscoPrompt(configNode)}
                   </span>
                   <input
                     type="text"
                     value={cliInput}
                     onChange={(e) => setCliInput(e.target.value)}
-                    placeholder={
-                      selectedNode.type === "router"
-                        ? "int fa0/0 | ip address 192.168.1.1 255.255.255.0"
-                        : "ping 192.168.1.2"
-                    }
                     className="flex-1 bg-transparent text-white focus:outline-none text-xs"
                   />
                 </form>

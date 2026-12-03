@@ -64,6 +64,8 @@ export interface Assessment {
   type: AssessmentType;
   due_date: string;
   duration_minutes: number | null;
+  mc_seconds?: number | null;
+  essay_seconds?: number | null;
   max_attempts: number;
   is_published: boolean;
   lab_instructions?: string | null;
