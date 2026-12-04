@@ -95,6 +95,20 @@ export interface DhcpConfig {
   startIp: string;
   mask: string;
   gateway: string;
+  dnsServer?: string;
+}
+
+export interface RouterDhcpPool {
+  name: string;
+  network: string;
+  mask: string;
+  defaultRouter: string;
+  dnsServer?: string;
+}
+
+export interface DhcpExcludedRange {
+  start: string;
+  end: string;
 }
 
 export interface NetNode {
@@ -110,6 +124,8 @@ export interface NetNode {
   dns?: string;
   interfaces?: NetInterface[]; // khusus router
   dhcpConfig?: DhcpConfig; // khusus server
+  dhcpPools?: RouterDhcpPool[]; // khusus router CLI (ip dhcp pool)
+  dhcpExcluded?: DhcpExcludedRange[]; // khusus router CLI (ip dhcp excluded-address)
 }
 
 export interface NetLink {

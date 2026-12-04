@@ -73,11 +73,12 @@ type ToolMode =
   | "pdu"
   | "delete";
 
-type CiscoMode = "user" | "priv" | "config" | "config-if";
+type CiscoMode = "user" | "priv" | "config" | "config-if" | "dhcp-config";
 
 interface CiscoCliState {
   mode: CiscoMode;
   iface: string | null;
+  poolName?: string | null;
 }
 
 const CANVAS_W = 2000;
@@ -694,12 +695,28 @@ export default function NetworkSimulatorClient({
             ? validateCableConnection(startNode.type, node.type, chosenCable)
             : { valid: true, reason: "" };
 
+          const pickFreeRouterPort = (rNode: NetNode | undefined): string | undefined => {
+            if (!rNode || rNode.type !== "router") return undefined;
+            const usedPorts = new Set<string>();
+            links.forEach((l) => {
+              if (l.sourceId === rNode.id && l.sourcePort) usedPorts.add(l.sourcePort);
+              if (l.targetId === rNode.id && l.targetPort) usedPorts.add(l.targetPort);
+            });
+            const freeIf = (rNode.interfaces || []).find((i) => !usedPorts.has(i.name));
+            return freeIf?.name;
+          };
+
+          const sourcePort = pickFreeRouterPort(startNode);
+          const targetPort = pickFreeRouterPort(node);
+
           setLinks((prev) => [
             ...prev,
             {
               id: `link_${Date.now()}`,
               sourceId: cableStartId,
               targetId: node.id,
+              sourcePort,
+              targetPort,
               cableType: chosenCable,
             },
           ]);
@@ -866,13 +883,14 @@ export default function NetworkSimulatorClient({
       ip: lease.ip,
       mask: lease.mask,
       gateway: lease.gateway,
+      dns: lease.dns,
     });
     setDhcpStatusMsg(lease.message);
   }
 
   // --- CISCO IOS CLI STATE MACHINE (TANPA /help) ---
   function getCiscoState(nodeId: string): CiscoCliState {
-    return ciscoStates[nodeId] || { mode: "user", iface: null };
+    return ciscoStates[nodeId] || { mode: "user", iface: null, poolName: null };
   }
 
   function getCiscoPrompt(node: NetNode): string {
@@ -887,6 +905,8 @@ export default function NetworkSimulatorClient({
         return `${node.label}(config)#`;
       case "config-if":
         return `${node.label}(config-if)#`;
+      case "dhcp-config":
+        return `${node.label}(dhcp-config)#`;
     }
   }
 
@@ -927,6 +947,39 @@ export default function NetworkSimulatorClient({
         runPingTest(node.id, parts[1]);
         return;
       }
+      if (lower === "ipconfig /renew" && node.type !== "server") {
+        if (isReadOnly) {
+          appendCli(["Mode lihat saja (read-only)."]);
+          return;
+        }
+        const lease = requestDhcpLease({ nodes, links }, node.id);
+        updateConfigNode({
+          ipMode: "dhcp",
+          ip: lease.ip,
+          mask: lease.mask,
+          gateway: lease.gateway,
+          dns: lease.dns,
+        });
+        setDhcpStatusMsg(lease.message);
+        appendCli([
+          lease.message,
+          `IPv4 Address. . . : ${lease.ip}`,
+          `Subnet Mask . . . : ${lease.mask}`,
+          `Default Gateway . : ${lease.gateway || "(belum diatur)"}`,
+          `DNS Server. . . . : ${lease.dns || "(belum diatur)"}`,
+        ]);
+        return;
+      }
+      if (lower === "ipconfig /release" && node.type !== "server") {
+        if (isReadOnly) {
+          appendCli(["Mode lihat saja (read-only)."]);
+          return;
+        }
+        updateConfigNode({ ipMode: "dhcp", ip: "", gateway: "", dns: "" });
+        setDhcpStatusMsg("IP Address DHCP dilepas (released).");
+        appendCli(["IP Address released (0.0.0.0)."]);
+        return;
+      }
       if (cmd === "ipconfig") {
         appendCli([
           `Host Name . . . . : ${node.label}`,
@@ -934,6 +987,7 @@ export default function NetworkSimulatorClient({
           `IPv4 Address. . . : ${node.ip || "(belum diatur)"}`,
           `Subnet Mask . . . : ${node.mask || "-"}`,
           `Default Gateway . : ${node.gateway || "(belum diatur)"}`,
+          `DNS Server. . . . : ${node.dns || "(belum diatur)"}`,
         ]);
         return;
       }
@@ -1003,6 +1057,21 @@ export default function NetworkSimulatorClient({
       }
       if (lower === "show running-config" || lower === "sh run") {
         const lines = [`hostname ${node.label}`, "!"];
+        (node.dhcpExcluded || []).forEach((ex) => {
+          lines.push(
+            ex.end && ex.end !== ex.start
+              ? `ip dhcp excluded-address ${ex.start} ${ex.end}`
+              : `ip dhcp excluded-address ${ex.start}`
+          );
+        });
+        (node.dhcpPools || []).forEach((p) => {
+          lines.push("!");
+          lines.push(`ip dhcp pool ${p.name}`);
+          if (p.network) lines.push(` network ${p.network} ${p.mask}`);
+          if (p.defaultRouter) lines.push(` default-router ${p.defaultRouter}`);
+          if (p.dnsServer) lines.push(` dns-server ${p.dnsServer}`);
+        });
+        lines.push("!");
         (node.interfaces || []).forEach((i) => {
           lines.push(`interface FastEthernet${i.name.replace("fa", "")}`);
           lines.push(i.ip ? ` ip address ${i.ip} ${i.mask}` : " no ip address");
@@ -1012,6 +1081,36 @@ export default function NetworkSimulatorClient({
         appendCli(lines);
         return;
       }
+      if (lower === "show ip dhcp pool" || lower === "sh ip dhcp pool") {
+        const pools = node.dhcpPools || [];
+        if (pools.length === 0) {
+          appendCli(["(Belum ada DHCP pool yang dikonfigurasi)"]);
+        } else {
+          const lines: string[] = [];
+          pools.forEach((p) => {
+            lines.push(`Pool ${p.name} :`);
+            lines.push(`  Network        : ${p.network || "-"} ${p.mask || ""}`);
+            lines.push(`  Default-Router : ${p.defaultRouter || "-"}`);
+            if (p.dnsServer) lines.push(`  DNS-Server     : ${p.dnsServer}`);
+          });
+          appendCli(lines);
+        }
+        return;
+      }
+      if (lower === "show ip dhcp binding" || lower === "sh ip dhcp binding") {
+        const leased = nodes.filter(
+          (n) => n.ipMode === "dhcp" && isValidIpv4(n.ip) && !n.ip.startsWith("169.254.")
+        );
+        if (leased.length === 0) {
+          appendCli(["IP address       Client-Name      Type", "(Belum ada client DHCP aktif)"]);
+        } else {
+          appendCli([
+            "IP address       Client-Name      Type",
+            ...leased.map((c) => `${c.ip.padEnd(17)}${c.label.padEnd(17)}Automatic`),
+          ]);
+        }
+        return;
+      }
       appendCli(["% Invalid input detected at '^' marker."]);
       return;
     }
@@ -1019,12 +1118,96 @@ export default function NetworkSimulatorClient({
     // Mode 3: Global Configuration (Router(config)#)
     if (st.mode === "config") {
       if (cmd === "exit" || cmd === "end") {
-        setSt({ mode: "priv", iface: null });
+        setSt({ mode: "priv", iface: null, poolName: null });
         appendCli([]);
         return;
       }
       if (cmd === "hostname" && parts[1]) {
         if (!isReadOnly) updateConfigNode({ label: parts[1] });
+        appendCli([]);
+        return;
+      }
+      // Cisco IOS: ip dhcp pool <name>
+      if (
+        parts[0]?.toLowerCase() === "ip" &&
+        parts[1]?.toLowerCase() === "dhcp" &&
+        parts[2]?.toLowerCase() === "pool" &&
+        parts[3]
+      ) {
+        if (isReadOnly) {
+          appendCli(["% Read-only mode."]);
+          return;
+        }
+        const poolName = parts[3];
+        const existingPools = node.dhcpPools || [];
+        if (!existingPools.some((p) => p.name === poolName)) {
+          updateConfigNode({
+            dhcpPools: [
+              ...existingPools,
+              { name: poolName, network: "", mask: "255.255.255.0", defaultRouter: "", dnsServer: "" },
+            ],
+          });
+        }
+        setSt({ mode: "dhcp-config", iface: null, poolName });
+        appendCli([]);
+        return;
+      }
+      // Cisco IOS: no ip dhcp pool <name>
+      if (
+        parts[0]?.toLowerCase() === "no" &&
+        parts[1]?.toLowerCase() === "ip" &&
+        parts[2]?.toLowerCase() === "dhcp" &&
+        parts[3]?.toLowerCase() === "pool" &&
+        parts[4]
+      ) {
+        if (!isReadOnly) {
+          updateConfigNode({
+            dhcpPools: (node.dhcpPools || []).filter((p) => p.name !== parts[4]),
+          });
+        }
+        appendCli([]);
+        return;
+      }
+      // Cisco IOS: ip dhcp excluded-address <low-ip> [high-ip]
+      if (
+        parts[0]?.toLowerCase() === "ip" &&
+        parts[1]?.toLowerCase() === "dhcp" &&
+        parts[2]?.toLowerCase().startsWith("excluded") &&
+        parts[3]
+      ) {
+        if (isReadOnly) {
+          appendCli(["% Read-only mode."]);
+          return;
+        }
+        const startIp = parts[3];
+        const endIp = parts[4] || startIp;
+        if (!isValidIpv4(startIp) || !isValidIpv4(endIp)) {
+          appendCli(["% Invalid IP address."]);
+          return;
+        }
+        updateConfigNode({
+          dhcpExcluded: [...(node.dhcpExcluded || []), { start: startIp, end: endIp }],
+        });
+        appendCli([]);
+        return;
+      }
+      // Cisco IOS: no ip dhcp excluded-address <low-ip> [high-ip]
+      if (
+        parts[0]?.toLowerCase() === "no" &&
+        parts[1]?.toLowerCase() === "ip" &&
+        parts[2]?.toLowerCase() === "dhcp" &&
+        parts[3]?.toLowerCase().startsWith("excluded") &&
+        parts[4]
+      ) {
+        if (!isReadOnly) {
+          const startIp = parts[4];
+          const endIp = parts[5] || startIp;
+          updateConfigNode({
+            dhcpExcluded: (node.dhcpExcluded || []).filter(
+              (r) => !(r.start === startIp && r.end === endIp)
+            ),
+          });
+        }
         appendCli([]);
         return;
       }
@@ -1034,7 +1217,7 @@ export default function NetworkSimulatorClient({
         if (!found) {
           appendCli(["% Invalid interface type and number"]);
         } else {
-          setSt({ mode: "config-if", iface: found.name });
+          setSt({ mode: "config-if", iface: found.name, poolName: null });
           appendCli([]);
         }
         return;
@@ -1047,6 +1230,84 @@ export default function NetworkSimulatorClient({
             }`
         );
         appendCli(["Interface  IP-Address       Status", ...rows]);
+        return;
+      }
+      if (lower === "do show ip dhcp pool" || lower === "do sh ip dhcp pool") {
+        const pools = node.dhcpPools || [];
+        appendCli(
+          pools.length === 0
+            ? ["(Belum ada DHCP pool yang dikonfigurasi)"]
+            : pools.map(
+                (p) =>
+                  `Pool ${p.name}: network ${p.network || "-"} ${p.mask || ""} | gw ${
+                    p.defaultRouter || "-"
+                  }`
+              )
+        );
+        return;
+      }
+      appendCli(["% Invalid input detected at '^' marker."]);
+      return;
+    }
+
+    // Mode 4: DHCP Pool Configuration (Router(dhcp-config)#)
+    if (st.mode === "dhcp-config") {
+      if (cmd === "exit") {
+        setSt({ mode: "config", iface: null, poolName: null });
+        appendCli([]);
+        return;
+      }
+      if (cmd === "end") {
+        setSt({ mode: "priv", iface: null, poolName: null });
+        appendCli([]);
+        return;
+      }
+      const poolName = st.poolName;
+      const updatePool = (patch: Partial<{ network: string; mask: string; defaultRouter: string; dnsServer: string }>) => {
+        if (isReadOnly || !poolName) return;
+        const pools = node.dhcpPools || [];
+        const exists = pools.some((p) => p.name === poolName);
+        const nextPools = exists
+          ? pools.map((p) => (p.name === poolName ? { ...p, ...patch } : p))
+          : [
+              ...pools,
+              {
+                name: poolName,
+                network: "",
+                mask: "255.255.255.0",
+                defaultRouter: "",
+                dnsServer: "",
+                ...patch,
+              },
+            ];
+        updateConfigNode({ dhcpPools: nextPools });
+      };
+
+      if ((cmd === "network" || cmd === "net") && parts[1] && parts[2]) {
+        if (!isValidIpv4(parts[1]) || !isValidIpv4(parts[2])) {
+          appendCli(["% Bad IP address or subnet mask."]);
+          return;
+        }
+        updatePool({ network: parts[1], mask: parts[2] });
+        appendCli([]);
+        return;
+      }
+      if ((cmd === "default-router" || cmd.startsWith("default-r")) && parts[1]) {
+        if (!isValidIpv4(parts[1])) {
+          appendCli(["% Bad IP address."]);
+          return;
+        }
+        updatePool({ defaultRouter: parts[1] });
+        appendCli([]);
+        return;
+      }
+      if ((cmd === "dns-server" || cmd.startsWith("dns-s")) && parts[1]) {
+        if (!isValidIpv4(parts[1])) {
+          appendCli(["% Bad IP address."]);
+          return;
+        }
+        updatePool({ dnsServer: parts[1] });
+        appendCli([]);
         return;
       }
       appendCli(["% Invalid input detected at '^' marker."]);
@@ -2028,6 +2289,19 @@ export default function NetworkSimulatorClient({
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
                       />
                     </div>
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">
+                        DNS Server
+                      </label>
+                      <input
+                        type="text"
+                        disabled={isReadOnly || configNode.ipMode === "dhcp"}
+                        value={configNode.dns || ""}
+                        onChange={(e) => updateConfigNode({ dns: e.target.value })}
+                        placeholder="8.8.8.8"
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs disabled:bg-slate-100"
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -2150,6 +2424,26 @@ export default function NetworkSimulatorClient({
                                   },
                                 })
                               }
+                              className="w-full px-2.5 py-1 rounded-lg border border-slate-300 font-mono text-xs bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-slate-600 mb-0.5">
+                              DNS Server Pool (Opsional)
+                            </label>
+                            <input
+                              type="text"
+                              disabled={isReadOnly}
+                              value={configNode.dhcpConfig.dnsServer || ""}
+                              onChange={(e) =>
+                                updateConfigNode({
+                                  dhcpConfig: {
+                                    ...configNode.dhcpConfig!,
+                                    dnsServer: e.target.value,
+                                  },
+                                })
+                              }
+                              placeholder="8.8.8.8"
                               className="w-full px-2.5 py-1 rounded-lg border border-slate-300 font-mono text-xs bg-white"
                             />
                           </div>

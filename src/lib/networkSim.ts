@@ -124,14 +124,23 @@ export function getNodeAllIps(
 
 /**
  * Simulasi permintaan IP secara DHCP (DORA) dari PC / Laptop / Ponsel:
- * Menelusuri jaringan Layer 2 (Switch/AP) yang kabelnya valid untuk mencari Server dengan DHCP aktif
- * (atau Router dengan interface UP sebagai fallback DHCP pool).
+ * Menelusuri jaringan Layer 2 (Switch/AP) yang kabelnya valid untuk mencari:
+ * 1. Server dengan Layanan DHCP aktif
+ * 2. Router dengan konfigurasi Cisco IOS `ip dhcp pool` (mengikuti `ip dhcp excluded-address`)
+ * 3. Fallback: Router dengan interface aktif (UP) yang terhubung pada segmen tersebut.
  */
 export function requestDhcpLease(
   topology: NetworkTopology,
   clientNodeId: string
-): { success: boolean; ip: string; mask: string; gateway: string; message: string } {
-  const adj = new Map<string, string[]>();
+): {
+  success: boolean;
+  ip: string;
+  mask: string;
+  gateway: string;
+  dns: string;
+  message: string;
+} {
+  const adj = new Map<string, { neighborId: string; link: NetLink }[]>();
   topology.nodes.forEach((n) => adj.set(n.id, []));
 
   topology.links.forEach((l) => {
@@ -139,8 +148,8 @@ export function requestDhcpLease(
     const b = topology.nodes.find((n) => n.id === l.targetId);
     if (!a || !b) return;
     if (!validateCableConnection(a.type, b.type, l.cableType).valid) return;
-    adj.get(l.sourceId)?.push(l.targetId);
-    adj.get(l.targetId)?.push(l.sourceId);
+    adj.get(l.sourceId)?.push({ neighborId: l.targetId, link: l });
+    adj.get(l.targetId)?.push({ neighborId: l.sourceId, link: l });
   });
 
   // BFS dalam broadcast domain yang sama (berhenti di router)
@@ -148,6 +157,7 @@ export function requestDhcpLease(
   const queue: string[] = [clientNodeId];
   let dhcpServer: NetNode | null = null;
   let connectedRouter: NetNode | null = null;
+  let connectedRouterPort: string | null = null;
 
   while (queue.length > 0) {
     const currId = queue.shift()!;
@@ -173,8 +183,17 @@ export function requestDhcpLease(
       continue;
     }
 
-    for (const nxt of adj.get(currId) || []) {
+    for (const edge of adj.get(currId) || []) {
+      const nxt = edge.neighborId;
       if (!visited.has(nxt)) {
+        const nxtNode = topology.nodes.find((n) => n.id === nxt);
+        if (nxtNode?.type === "router" && !connectedRouter) {
+          connectedRouter = nxtNode;
+          connectedRouterPort =
+            edge.link.sourceId === nxt
+              ? edge.link.sourcePort || null
+              : edge.link.targetPort || null;
+        }
         visited.add(nxt);
         queue.push(nxt);
       }
@@ -190,40 +209,148 @@ export function requestDhcpLease(
     });
   });
 
+  // 1. Prioritas: DHCP Server (perangkat Server dengan layanan DHCP aktif)
   if (dhcpServer && dhcpServer.dhcpConfig) {
-    const { startIp, mask, gateway } = dhcpServer.dhcpConfig;
+    const { startIp, mask, gateway, dnsServer } = dhcpServer.dhcpConfig;
     const validMask = isValidIpv4(mask) ? mask : "255.255.255.0";
-    let candidateInt = ipToInt(startIp);
-    for (let i = 0; i < 200; i++) {
-      const candidateIp = intToIp(candidateInt + i);
-      if (!usedIps.has(candidateIp) && sameSubnet(candidateIp, startIp, validMask)) {
+    const maskInt = ipToInt(validMask);
+    const netInt = (ipToInt(startIp) & maskInt) >>> 0;
+    const bcastInt = (netInt | (~maskInt >>> 0)) >>> 0;
+    const gwClean = isValidIpv4(gateway) ? gateway.trim() : (dhcpServer.gateway || "").trim();
+
+    const startInt = ipToInt(startIp);
+    for (let i = 0; i < 250; i++) {
+      const candInt = (startInt + i) >>> 0;
+      if (candInt <= netInt || candInt >= bcastInt) continue;
+      const candidateIp = intToIp(candInt);
+      if (
+        !usedIps.has(candidateIp) &&
+        candidateIp !== gwClean &&
+        candidateIp !== dhcpServer.ip.trim() &&
+        sameSubnet(candidateIp, startIp, validMask)
+      ) {
         return {
           success: true,
           ip: candidateIp,
           mask: validMask,
-          gateway: isValidIpv4(gateway) ? gateway : dhcpServer.gateway || "",
+          gateway: gwClean,
+          dns: dnsServer && isValidIpv4(dnsServer) ? dnsServer.trim() : "",
           message: `DHCP request successful dari ${dhcpServer.label} (${candidateIp}).`,
         };
       }
     }
   }
 
-  // Fallback: jika ada Router dengan interface aktif (UP) terhubung langsung/via switch
+  // 2. Router dengan Cisco IOS `ip dhcp pool` atau fallback interface aktif
   if (connectedRouter) {
-    const activeIf = (connectedRouter.interfaces || []).find(
+    const activeIfs = (connectedRouter.interfaces || []).filter(
       (i) => i.up && isValidIpv4(i.ip)
     );
-    if (activeIf) {
-      const validMask = isValidIpv4(activeIf.mask) ? activeIf.mask : "255.255.255.0";
-      const baseNet = ipToInt(activeIf.ip) & ipToInt(validMask);
-      for (let host = 10; host < 240; host++) {
-        const candidateIp = intToIp(baseNet + host);
-        if (!usedIps.has(candidateIp)) {
+
+    // Cari interface router yang terhubung ke segmen ini (berdasarkan port link jika tersedia)
+    const matchedIf = connectedRouterPort
+      ? activeIfs.find((i) => i.name === connectedRouterPort) || null
+      : null;
+
+    // Cek apakah ada IP lain di broadcast domain ini untuk membantu mencocokkan subnet
+    const domainIps: string[] = [];
+    visited.forEach((vid) => {
+      if (vid === clientNodeId || vid === connectedRouter!.id) return;
+      const vn = topology.nodes.find((x) => x.id === vid);
+      if (vn && isValidIpv4(vn.ip) && !vn.ip.startsWith("169.254.")) {
+        domainIps.push(vn.ip.trim());
+      }
+    });
+
+    const excludedRanges = connectedRouter.dhcpExcluded || [];
+    const isExcludedIp = (candInt: number): boolean => {
+      for (const r of excludedRanges) {
+        if (!isValidIpv4(r.start)) continue;
+        const sInt = ipToInt(r.start);
+        const eInt = r.end && isValidIpv4(r.end) ? ipToInt(r.end) : sInt;
+        const low = Math.min(sInt, eInt);
+        const high = Math.max(sInt, eInt);
+        if (candInt >= low && candInt <= high) return true;
+      }
+      return false;
+    };
+
+    const validPools = (connectedRouter.dhcpPools || []).filter(
+      (p) => isValidIpv4(p.network) && isValidIpv4(p.mask)
+    );
+
+    if (validPools.length > 0) {
+      // Pilih pool paling sesuai: (a) cocok dengan interface port router yang terhubung,
+      // (b) cocok dengan IP perangkat lain di segmen ini, (c) cocok dengan interface aktif mana pun, (d) pool pertama
+      let chosenPool =
+        (matchedIf &&
+          validPools.find((p) => sameSubnet(matchedIf.ip, p.network, p.mask))) ||
+        validPools.find((p) =>
+          domainIps.some((dip) => sameSubnet(dip, p.network, p.mask))
+        ) ||
+        validPools.find((p) =>
+          activeIfs.some((iface) => sameSubnet(iface.ip, p.network, p.mask))
+        ) ||
+        validPools[0];
+
+      if (chosenPool) {
+        const maskInt = ipToInt(chosenPool.mask);
+        const netInt = (ipToInt(chosenPool.network) & maskInt) >>> 0;
+        const bcastInt = (netInt | (~maskInt >>> 0)) >>> 0;
+        const gwClean = isValidIpv4(chosenPool.defaultRouter)
+          ? chosenPool.defaultRouter.trim()
+          : matchedIf?.ip || "";
+        const maxHostScan = Math.min(254, Math.max(1, bcastInt - netInt - 1));
+
+        for (let host = 1; host <= maxHostScan; host++) {
+          const candInt = (netInt + host) >>> 0;
+          if (candInt <= netInt || candInt >= bcastInt) continue;
+          if (isExcludedIp(candInt)) continue;
+          const candidateIp = intToIp(candInt);
+          if (usedIps.has(candidateIp) || candidateIp === gwClean) continue;
+
+          return {
+            success: true,
+            ip: candidateIp,
+            mask: chosenPool.mask,
+            gateway: gwClean,
+            dns:
+              chosenPool.dnsServer && isValidIpv4(chosenPool.dnsServer)
+                ? chosenPool.dnsServer.trim()
+                : "",
+            message: `DHCP request successful dari ${connectedRouter.label} (Pool ${chosenPool.name}: ${candidateIp}).`,
+          };
+        }
+      }
+    }
+
+    // Fallback jika Router belum diberi `ip dhcp pool` tapi memiliki interface aktif (UP)
+    const fallbackIf =
+      matchedIf ||
+      activeIfs.find((iface) =>
+        domainIps.some((dip) =>
+          sameSubnet(dip, iface.ip, isValidIpv4(iface.mask) ? iface.mask : "255.255.255.0")
+        )
+      ) ||
+      activeIfs[0];
+
+    if (fallbackIf) {
+      const validMask = isValidIpv4(fallbackIf.mask) ? fallbackIf.mask : "255.255.255.0";
+      const maskInt = ipToInt(validMask);
+      const baseNet = (ipToInt(fallbackIf.ip) & maskInt) >>> 0;
+      const bcastInt = (baseNet | (~maskInt >>> 0)) >>> 0;
+      for (let host = 2; host < 240; host++) {
+        const candInt = (baseNet + host) >>> 0;
+        if (candInt <= baseNet || candInt >= bcastInt) continue;
+        if (isExcludedIp(candInt)) continue;
+        const candidateIp = intToIp(candInt);
+        if (!usedIps.has(candidateIp) && candidateIp !== fallbackIf.ip.trim()) {
           return {
             success: true,
             ip: candidateIp,
             mask: validMask,
-            gateway: activeIf.ip,
+            gateway: fallbackIf.ip,
+            dns: "",
             message: `DHCP request successful dari ${connectedRouter.label} (${candidateIp}).`,
           };
         }
@@ -239,8 +366,9 @@ export function requestDhcpLease(
     ip: `169.254.${randA}.${randB}`,
     mask: "255.255.0.0",
     gateway: "",
+    dns: "",
     message:
-      "DHCP Failed. APIPA is being used (169.254.x.x). Pastikan ada Server dengan DHCP aktif atau Router aktif yang terhubung.",
+      "DHCP Failed. APIPA is being used (169.254.x.x). Pastikan ada Server dengan DHCP aktif atau Router (interface UP / ip dhcp pool) yang terhubung dengan kabel yang benar.",
   };
 }
 
