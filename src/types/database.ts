@@ -140,6 +140,8 @@ export interface NetLink {
 export interface NetworkTopology {
   nodes: NetNode[];
   links: NetLink[];
+  cliHistory?: Record<string, string[]>;
+  cliCommands?: Record<string, string[]>;
 }
 
 export interface NetworkLabSubmission {

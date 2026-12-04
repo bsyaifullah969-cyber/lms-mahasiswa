@@ -32,6 +32,7 @@ import {
   Trash2,
   Network,
   Sparkles,
+  Terminal,
 } from "lucide-react";
 
 interface Props {
@@ -137,6 +138,7 @@ export default function AssessmentResultsClient({
   // State Praktikum Jaringan
   const [labSubmissions, setLabSubmissions] =
     useState<NetworkLabSubmission[]>(initialLabSubmissions);
+  const [expandedCliLabId, setExpandedCliLabId] = useState<string | null>(null);
   const [labGrades, setLabGrades] = useState<
     Record<string, { grade: string; feedback: string }>
   >(() => {
@@ -1040,7 +1042,36 @@ export default function AssessmentResultsClient({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {(() => {
+                        const cliEntries = Object.entries(
+                          lab.topology?.cliHistory || {}
+                        ).filter(([, lines]) => Array.isArray(lines) && lines.length > 0);
+                        const totalCmds = Object.values(
+                          lab.topology?.cliCommands || {}
+                        ).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
+                        const isCliOpen = expandedCliLabId === lab.id;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedCliLabId(isCliOpen ? null : lab.id)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                              isCliOpen
+                                ? "bg-slate-900 text-emerald-300"
+                                : "bg-slate-100 hover:bg-slate-200 text-slate-800"
+                            }`}
+                            title="Lihat histori perintah CLI yang diketik mahasiswa"
+                          >
+                            <Terminal className="w-3.5 h-3.5" />
+                            Lihat CLI
+                            {cliEntries.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 text-[10px] font-bold">
+                                {totalCmds > 0 ? `${totalCmds}` : cliEntries.length}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })()}
                       <Link
                         href={`/courses/${courseId}/assessments/${assessment.id}/lab?reviewStudentId=${lab.student_id}`}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold"
@@ -1060,6 +1091,67 @@ export default function AssessmentResultsClient({
                       </button>
                     </div>
                   </div>
+
+                  {/* PANEL HISTORI CLI MAHASISWA */}
+                  {expandedCliLabId === lab.id && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                          <Terminal className="w-4 h-4 text-emerald-600" />
+                          Histori CLI Mahasiswa ({st?.full_name || "Mahasiswa"})
+                        </h4>
+                        <span className="text-[11px] text-slate-500">
+                          Tersimpan permanen per perangkat
+                        </span>
+                      </div>
+                      {(() => {
+                        const cliEntries = Object.entries(
+                          lab.topology?.cliHistory || {}
+                        ).filter(([, lines]) => Array.isArray(lines) && lines.length > 0);
+                        if (cliEntries.length === 0) {
+                          return (
+                            <p className="text-xs text-slate-500 italic bg-white p-3 rounded-lg border border-slate-200">
+                              Mahasiswa belum mengetik perintah CLI pada perangkat mana pun.
+                            </p>
+                          );
+                        }
+                        return (
+                          <div className="space-y-3">
+                            {cliEntries.map(([nodeId, lines]) => {
+                              const nd = (lab.topology?.nodes || []).find(
+                                (n) => n.id === nodeId
+                              );
+                              const cmds = lab.topology?.cliCommands?.[nodeId] || [];
+                              return (
+                                <div
+                                  key={nodeId}
+                                  className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden"
+                                >
+                                  <div className="px-3.5 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-xs">
+                                    <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                                      <Terminal className="w-3.5 h-3.5" />
+                                      {nd ? `${nd.label} (${nd.type.toUpperCase()})` : nodeId}
+                                    </span>
+                                    <span className="text-[11px] text-slate-400">
+                                      {cmds.length > 0 ? `${cmds.length} perintah · ` : ""}
+                                      {lines.length} baris
+                                    </span>
+                                  </div>
+                                  <div className="p-3 font-mono text-[11px] text-emerald-400 space-y-0.5 max-h-64 overflow-y-auto">
+                                    {lines.map((line, i) => (
+                                      <p key={i} className="whitespace-pre-wrap break-words">
+                                        {line}
+                                      </p>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
                     <div>

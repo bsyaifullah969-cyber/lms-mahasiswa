@@ -158,11 +158,20 @@ export default function NetworkSimulatorClient({
   const didDragRef = useRef<boolean>(false);
   const lastTapRef = useRef<{ nodeId: string; time: number }>({ nodeId: "", time: 0 });
 
-  // Inspector & Cisco IOS CLI State
+  // Inspector & Cisco IOS CLI State (histori CLI dimuat & disimpan permanen bersama topologi)
   const [inspectorTab, setInspectorTab] = useState<"gui" | "cli">("gui");
   const [cliInput, setCliInput] = useState("");
   const [ciscoStates, setCiscoStates] = useState<Record<string, CiscoCliState>>({});
-  const [cliHistory, setCliHistory] = useState<Record<string, string[]>>({});
+  const [cliHistory, setCliHistory] = useState<Record<string, string[]>>(
+    () => initialSubmission?.topology?.cliHistory || {}
+  );
+  const [cliCommands, setCliCommands] = useState<Record<string, string[]>>(
+    () => initialSubmission?.topology?.cliCommands || {}
+  );
+  const [cmdCursor, setCmdCursor] = useState<number>(-1);
+  const [cmdDraft, setCmdDraft] = useState<string>("");
+  const [showCliReviewModal, setShowCliReviewModal] = useState<boolean>(false);
+  const cliScrollRef = useRef<HTMLDivElement | null>(null);
   const [dhcpStatusMsg, setDhcpStatusMsg] = useState<string | null>(null);
   const [pingLogs, setPingLogs] = useState<
     { timestamp: string; source: string; target: string; success: boolean; detail: string }[]
@@ -199,6 +208,8 @@ export default function NetworkSimulatorClient({
   const blurTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nodesRef = useRef(nodes);
   const linksRef = useRef(links);
+  const cliHistoryRef = useRef(cliHistory);
+  const cliCommandsRef = useRef(cliCommands);
   const pingLogsRef = useRef(pingLogs);
   const switchCountRef = useRef(tabSwitchCount);
   const awaySecondsRef = useRef(totalAwaySeconds);
@@ -210,6 +221,12 @@ export default function NetworkSimulatorClient({
   useEffect(() => {
     linksRef.current = links;
   }, [links]);
+  useEffect(() => {
+    cliHistoryRef.current = cliHistory;
+  }, [cliHistory]);
+  useEffect(() => {
+    cliCommandsRef.current = cliCommands;
+  }, [cliCommands]);
   useEffect(() => {
     pingLogsRef.current = pingLogs;
   }, [pingLogs]);
@@ -254,6 +271,8 @@ export default function NetworkSimulatorClient({
       const topologyPayload: NetworkTopology = {
         nodes: nodesRef.current,
         links: linksRef.current,
+        cliHistory: cliHistoryRef.current,
+        cliCommands: cliCommandsRef.current,
       };
 
       const { error } = await supabase.from("network_lab_submissions").upsert(
@@ -651,6 +670,9 @@ export default function NetworkSimulatorClient({
     setSelectedNodeId(node.id);
     setConfigNodeId(node.id);
     setDhcpStatusMsg(null);
+    setCmdCursor(-1);
+    setCmdDraft("");
+    setCliInput("");
   }
 
   function handleNodeClick(node: NetNode) {
@@ -910,6 +932,44 @@ export default function NetworkSimulatorClient({
     }
   }
 
+  // Auto-scroll output CLI ke baris paling bawah saat ada perintah baru
+  useEffect(() => {
+    if (cliScrollRef.current) {
+      cliScrollRef.current.scrollTop = cliScrollRef.current.scrollHeight;
+    }
+  }, [cliHistory, configNodeId, inspectorTab]);
+
+  // Navigasi histori perintah CLI dengan tombol panah Atas (ArrowUp) & Bawah (ArrowDown)
+  function handleCliKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (!configNodeId) return;
+    const cmds = cliCommands[configNodeId] || [];
+    if (e.key === "ArrowUp") {
+      if (cmds.length === 0) return;
+      e.preventDefault();
+      if (cmdCursor === -1) {
+        setCmdDraft(cliInput);
+        const lastIdx = cmds.length - 1;
+        setCmdCursor(lastIdx);
+        setCliInput(cmds[lastIdx]);
+      } else {
+        const prevIdx = Math.max(0, cmdCursor - 1);
+        setCmdCursor(prevIdx);
+        setCliInput(cmds[prevIdx]);
+      }
+    } else if (e.key === "ArrowDown") {
+      if (cmdCursor === -1) return;
+      e.preventDefault();
+      if (cmdCursor + 1 >= cmds.length) {
+        setCmdCursor(-1);
+        setCliInput(cmdDraft);
+      } else {
+        const nextIdx = cmdCursor + 1;
+        setCmdCursor(nextIdx);
+        setCliInput(cmds[nextIdx]);
+      }
+    }
+  }
+
   function handleCliSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!configNodeId || !cliInput.trim()) return;
@@ -922,6 +982,14 @@ export default function NetworkSimulatorClient({
     const lower = rawCmd.toLowerCase();
     const prompt = getCiscoPrompt(node);
     setCliInput("");
+    setCmdCursor(-1);
+    setCmdDraft("");
+
+    // Simpan ke daftar histori perintah agar bisa diulang pakai tombol Panah Atas (ArrowUp)
+    setCliCommands((prev) => ({
+      ...prev,
+      [node.id]: [...(prev[node.id] || []), rawCmd],
+    }));
 
     const appendCli = (lines: string[]) => {
       setCliHistory((prev) => ({
@@ -930,8 +998,9 @@ export default function NetworkSimulatorClient({
       }));
     };
 
+    // Histori CLI tidak dihapus agar dosen tetap dapat meninjau seluruh riwayat perintah mahasiswa
     if (cmd === "clear" || cmd === "cls") {
-      setCliHistory((prev) => ({ ...prev, [node.id]: [] }));
+      appendCli(["--- (Histori CLI tidak dihapus agar tetap tercatat untuk penilaian dosen) ---"]);
       return;
     }
 
@@ -1611,6 +1680,19 @@ export default function NetworkSimulatorClient({
             </>
           )}
 
+          {/* Tombol Lihat Semua Histori CLI (khusus Review Dosen & Mahasiswa yang sudah submit) */}
+          {(mode === "review" || submitted) && (
+            <button
+              type="button"
+              onClick={() => setShowCliReviewModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 text-xs font-semibold cursor-pointer"
+              title="Lihat seluruh histori CLI yang dikerjakan mahasiswa"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              Histori CLI
+            </button>
+          )}
+
           {submitted && mode === "student" && (
             <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-bold">
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1657,6 +1739,73 @@ export default function NetworkSimulatorClient({
                 {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Ya, Kumpulkan Sekarang
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL RINGKASAN SELURUH HISTORI CLI MAHASISWA */}
+      {showCliReviewModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-900 text-white shrink-0">
+              <div className="flex items-center gap-2">
+                <Terminal className="w-4 h-4 text-emerald-400" />
+                <div>
+                  <h3 className="font-bold text-sm">
+                    Histori CLI {mode === "review" ? `— ${reviewStudentName || "Mahasiswa"}` : ""}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Seluruh perintah CLI tersimpan permanen dan tidak terhapus.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCliReviewModal(false)}
+                className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-slate-50">
+              {Object.entries(cliHistory).filter(([, lines]) => lines && lines.length > 0)
+                .length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500 bg-white rounded-xl border border-slate-200">
+                  Belum ada histori perintah CLI yang tercatat pada praktikum ini.
+                </div>
+              ) : (
+                Object.entries(cliHistory)
+                  .filter(([, lines]) => lines && lines.length > 0)
+                  .map(([nodeId, lines]) => {
+                    const nd = nodes.find((n) => n.id === nodeId);
+                    const cmdCount = (cliCommands[nodeId] || []).length;
+                    return (
+                      <div
+                        key={nodeId}
+                        className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden"
+                      >
+                        <div className="px-3.5 py-2 bg-slate-900 border-b border-slate-800 flex items-center justify-between text-xs">
+                          <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                            <Terminal className="w-3.5 h-3.5" />
+                            {nd ? `${nd.label} (${nd.type.toUpperCase()})` : nodeId}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {cmdCount > 0 ? `${cmdCount} perintah · ` : ""}
+                            {lines.length} baris
+                          </span>
+                        </div>
+                        <div className="p-3.5 font-mono text-[11px] text-emerald-400 space-y-0.5 max-h-72 overflow-y-auto">
+                          {lines.map((line, idxLine) => (
+                            <p key={idxLine} className="whitespace-pre-wrap break-words">
+                              {line}
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })
+              )}
             </div>
           </div>
         </div>
@@ -2544,7 +2693,10 @@ export default function NetworkSimulatorClient({
             ) : (
               /* TAB TERMINAL / CISCO IOS CLI (TANPA /help) */
               <div className="flex-1 flex flex-col bg-slate-950 text-emerald-400 font-mono text-[11px] overflow-hidden">
-                <div className="flex-1 overflow-y-auto p-3 space-y-1">
+                <div
+                  ref={cliScrollRef}
+                  className="flex-1 overflow-y-auto p-3 space-y-1"
+                >
                   <p className="text-slate-500">
                     {configNode.type === "router"
                       ? `Cisco IOS CLI — ${configNode.label}`
@@ -2566,8 +2718,13 @@ export default function NetworkSimulatorClient({
                   <input
                     type="text"
                     value={cliInput}
-                    onChange={(e) => setCliInput(e.target.value)}
-                    className="flex-1 bg-transparent text-white focus:outline-none text-xs"
+                    onChange={(e) => {
+                      setCliInput(e.target.value);
+                      if (cmdCursor !== -1) setCmdCursor(-1);
+                    }}
+                    onKeyDown={handleCliKeyDown}
+                    placeholder="Ketik perintah (↑/↓ riwayat)..."
+                    className="flex-1 bg-transparent text-white placeholder:text-slate-600 focus:outline-none text-xs"
                   />
                 </form>
               </div>
