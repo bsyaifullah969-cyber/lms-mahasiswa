@@ -8,6 +8,9 @@ import {
   recommendEssayGrade,
   generateAiExplanation,
 } from "@/lib/aiDetector";
+import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import DiagramEditorCanvas, { parseDiagramJson } from "@/components/DiagramEditorCanvas";
+import EmbeddedCiscoSim, { parseTopologyJson } from "@/components/EmbeddedCiscoSim";
 import type {
   ActivityLogEntry,
   Assessment,
@@ -67,20 +70,28 @@ export default function QuizTakerClient({
 }: Props) {
   const mcSeconds = Math.max(10, assessment.mc_seconds ?? 60);
   const essaySeconds = Math.max(15, assessment.essay_seconds ?? 180);
+  const shouldShuffle = assessment.shuffle_questions !== false;
+  const requireCamera = !isTestMode && assessment.require_camera !== false;
+  const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
 
   const getQuestionTimeLimit = useCallback(
     (q: Question | undefined) => {
       if (!q) return mcSeconds;
+      if (q.type === "cisco_sim" || q.type === "diagram_sim") {
+        return Math.max(essaySeconds, 300);
+      }
       return q.type === "essay" ? essaySeconds : mcSeconds;
     },
     [essaySeconds, mcSeconds]
   );
 
   const [orderedQuestions, setOrderedQuestions] = useState<Question[]>(() =>
-    shuffleQuestionsForStudent(
-      questions,
-      `${profile.id}_${assessment.id}_${existingAttempt?.id || "init"}`
-    )
+    shouldShuffle
+      ? shuffleQuestionsForStudent(
+          questions,
+          `${profile.id}_${assessment.id}_${existingAttempt?.id || "init"}`
+        )
+      : [...questions]
   );
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   // Lacak soal mana saja yang sudah pernah dibuka/dikerjakan (untuk tombol koreksi di kanan)
@@ -365,6 +376,25 @@ export default function QuizTakerClient({
     setFullscreenGrace,
   ]);
 
+  const handleCameraViolation = useCallback(
+    (event: ProctorEvent, detail: string) => {
+      const nextCount = switchCountRef.current + 1;
+      const entry: ActivityLogEntry = {
+        event,
+        timestamp: new Date().toISOString(),
+        detail,
+      };
+      const nextLogs = [...logsRef.current, entry];
+      switchCountRef.current = nextCount;
+      logsRef.current = nextLogs;
+      setTabSwitchCount(nextCount);
+      setActivityLogs(nextLogs);
+      setWarningBanner(`Peringatan Pengawas Kamera AI! ${detail} (${nextCount}x)`);
+      syncLogsToDb(nextCount, awaySecondsRef.current, nextLogs);
+    },
+    [syncLogsToDb]
+  );
+
   function handleBlockedPaste(questionNumber: number) {
     setPasteAlert(
       `Paste / tempel teks dinonaktifkan pada Soal #${questionNumber}! Silakan ketik jawaban uraian Anda secara langsung.`
@@ -461,7 +491,7 @@ export default function QuizTakerClient({
           is_correct: isCorrect,
           points_awarded: pts,
         };
-      } else {
+      } else if (q.type === "essay") {
         hasEssay = true;
         const aiDet = detectAiEssay(val);
         const aiGrade = recommendEssayGrade(
@@ -479,6 +509,17 @@ export default function QuizTakerClient({
           essay_answer: val || null,
           is_correct: null,
           points_awarded: aiGrade.recommendedScore,
+        };
+      } else {
+        // cisco_sim atau diagram_sim (dinilai dosen)
+        hasEssay = true;
+        return {
+          attempt_id: attemptIdRef.current!,
+          question_id: q.id,
+          selected_option: null,
+          essay_answer: val || null,
+          is_correct: null,
+          points_awarded: 0,
         };
       }
     });
@@ -672,16 +713,18 @@ export default function QuizTakerClient({
       return;
     }
 
-    const shuffled = shuffleQuestionsForStudent(
-      questions,
-      `${profile.id}_${assessment.id}_${data.id}`
-    );
-    setOrderedQuestions(shuffled);
+    const finalOrder = shouldShuffle
+      ? shuffleQuestionsForStudent(
+          questions,
+          `${profile.id}_${assessment.id}_${data.id}`
+        )
+      : [...questions];
+    setOrderedQuestions(finalOrder);
     setCurrentIndex(0);
     setVisitedIndices([0]);
 
     const timersMap: Record<string, number> = {};
-    shuffled.forEach((q) => {
+    finalOrder.forEach((q) => {
       timersMap[q.id] = getQuestionTimeLimit(q);
     });
     setQuestionTimers(timersMap);
@@ -985,17 +1028,27 @@ export default function QuizTakerClient({
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <p className="text-xs text-slate-500">Jumlah Soal</p>
-              <p className="font-bold text-slate-900">{questions.length} Soal (Diacak)</p>
+              <p className="font-bold text-slate-900">
+                {questions.length} Soal ({shouldShuffle ? "Diacak" : "Urut"})
+              </p>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <p className="text-xs text-slate-500">Waktu Pilihan Ganda</p>
               <p className="font-bold text-indigo-700">{mcSeconds} detik / soal</p>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-              <p className="text-xs text-slate-500">Waktu Essay</p>
+              <p className="text-xs text-slate-500">Waktu Essay / Simulasi</p>
               <p className="font-bold text-purple-700">{essaySeconds} detik / soal</p>
             </div>
           </div>
+
+          {requireCamera && (
+            <CameraProctorWidget
+              active={false}
+              compact={false}
+              onCameraReadyChange={(ready) => setCameraReady(ready)}
+            />
+          )}
 
           <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs space-y-1.5">
             <p className="font-bold flex items-center gap-1.5 text-sm">
@@ -1003,7 +1056,7 @@ export default function QuizTakerClient({
             </p>
             <ul className="list-disc pl-4 space-y-1">
               <li>
-                Soal ditampilkan <strong>satu per satu secara acak</strong>. Klik{" "}
+                Soal ditampilkan <strong>satu per satu ({shouldShuffle ? "acak" : "berurutan"})</strong>. Klik{" "}
                 <strong>Simpan &amp; Next</strong> untuk lanjut ke soal berikutnya.
               </li>
               <li>
@@ -1011,7 +1064,7 @@ export default function QuizTakerClient({
                 panel nomor soal di sisi kanan selama sisa waktu soal tersebut masih tersedia.
               </li>
               <li>
-                Wajib <strong>Mode Layar Penuh</strong> (anti split-screen). Pelanggaran dicatat{" "}
+                Wajib <strong>Mode Layar Penuh</strong> (anti split-screen){requireCamera ? " & Kamera ON (deteksi menunduk / memotret layar)" : ""}. Pelanggaran dicatat{" "}
                 <strong>-5 poin/detik</strong> (setelah approval dosen) &amp; Paste dinonaktifkan.
               </li>
             </ul>
@@ -1019,7 +1072,7 @@ export default function QuizTakerClient({
 
           <button
             onClick={handleStartQuiz}
-            disabled={starting}
+            disabled={starting || (requireCamera && !cameraReady)}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {starting ? (
@@ -1027,7 +1080,9 @@ export default function QuizTakerClient({
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            Masuk Layar Penuh &amp; Mulai Mengerjakan
+            {requireCamera && !cameraReady
+              ? "Aktifkan Kamera Terlebih Dahulu untuk Memulai"
+              : "Masuk Layar Penuh & Mulai Mengerjakan"}
           </button>
         </div>
       </div>
@@ -1184,6 +1239,15 @@ export default function QuizTakerClient({
         </div>
       )}
 
+      {/* Kamera Pengawas AI (Floating PiP saat mengerjakan) */}
+      {requireCamera && started && !submitted && (
+        <CameraProctorWidget
+          active={true}
+          compact={true}
+          onViolation={handleCameraViolation}
+        />
+      )}
+
       {/* GRID 2 KOLOM: KIRI SOAL TUNGGAL, KANAN NAVIGASI NOMOR SOAL UNTUK KOREKSI */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-5 items-start">
         {/* KOLOM KIRI: KARTU SOAL TUNGGAL */}
@@ -1197,6 +1261,10 @@ export default function QuizTakerClient({
                 <span className="text-xs text-slate-500">
                   {currentQuestion.type === "multiple_choice"
                     ? "Pilihan Ganda"
+                    : currentQuestion.type === "cisco_sim"
+                    ? "Simulasi Cisco Jaringan"
+                    : currentQuestion.type === "diagram_sim"
+                    ? "Simulasi Diagram (Draw.io)"
                     : "Essay (Uraian)"}{" "}
                   · {currentQuestion.points} poin
                 </span>
@@ -1237,6 +1305,38 @@ export default function QuizTakerClient({
                       </label>
                     );
                   })}
+                </div>
+              ) : currentQuestion.type === "diagram_sim" ? (
+                <div className="space-y-2 select-text">
+                  <DiagramEditorCanvas
+                    value={parseDiagramJson(answers[currentQuestion.id])}
+                    onChange={(nextDiag) =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [currentQuestion.id]: JSON.stringify(nextDiag),
+                      }))
+                    }
+                    heightClass="h-[460px]"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas di atas, lalu klik Simpan &amp; Next.
+                  </p>
+                </div>
+              ) : currentQuestion.type === "cisco_sim" ? (
+                <div className="space-y-2 select-text">
+                  <EmbeddedCiscoSim
+                    value={parseTopologyJson(answers[currentQuestion.id])}
+                    onChange={(nextTopo) =>
+                      setAnswers((prev) => ({
+                        ...prev,
+                        [currentQuestion.id]: JSON.stringify(nextTopo),
+                      }))
+                    }
+                    heightClass="h-[460px]"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    * Rancang topologi &amp; konfigurasi IP/CLI Cisco di atas, lalu klik Simpan &amp; Next.
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-1.5 select-text">

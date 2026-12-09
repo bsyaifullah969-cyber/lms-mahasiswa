@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { extractAngkatanFromNim } from "@/lib/academic";
 import type { UserRole } from "@/types/database";
 
 async function verifySuperAdmin() {
@@ -70,6 +71,7 @@ export async function POST(request: Request) {
     const cleanProdi = prodi?.trim() || null;
     const cleanNim = role === "mahasiswa" ? nim?.trim() || null : null;
     const cleanKelas = role === "mahasiswa" ? kelas?.trim() || "Kelas A" : null;
+    const cleanAngkatan = role === "mahasiswa" ? extractAngkatanFromNim(cleanNim) : null;
 
     const admin = createAdminClient();
     const { data: created, error: createError } = await admin.auth.admin.createUser({
@@ -81,6 +83,7 @@ export async function POST(request: Request) {
         nim: cleanNim,
         prodi: cleanProdi,
         kelas: cleanKelas,
+        angkatan: cleanAngkatan,
         role,
       },
     });
@@ -97,6 +100,7 @@ export async function POST(request: Request) {
         nim: cleanNim,
         prodi: cleanProdi,
         kelas: cleanKelas,
+        angkatan: cleanAngkatan,
         role,
         is_active: true,
       });
@@ -193,10 +197,18 @@ export async function PATCH(request: Request) {
     // Update public.profiles
     const profileUpdate: Record<string, unknown> = {};
     if (full_name !== undefined) profileUpdate.full_name = full_name.trim();
-    if (nim !== undefined) profileUpdate.nim = nim?.trim() || null;
+    if (nim !== undefined) {
+      const cleanNim = nim?.trim() || null;
+      profileUpdate.nim = cleanNim;
+      profileUpdate.angkatan =
+        (role ?? "mahasiswa") === "mahasiswa" ? extractAngkatanFromNim(cleanNim) : null;
+    }
     if (prodi !== undefined) profileUpdate.prodi = prodi?.trim() || null;
     if (kelas !== undefined) profileUpdate.kelas = kelas?.trim() || null;
-    if (role !== undefined) profileUpdate.role = role;
+    if (role !== undefined) {
+      profileUpdate.role = role;
+      if (role !== "mahasiswa") profileUpdate.angkatan = null;
+    }
     if (typeof is_active === "boolean") profileUpdate.is_active = is_active;
 
     const { data: updatedProfile, error: profErr } = await admin

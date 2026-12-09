@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { extractAngkatanFromNim } from "@/lib/academic";
 
 interface StudentRow {
   nama: string;
@@ -100,6 +101,7 @@ export async function POST(request: Request) {
       }
 
       const cleanNim = nim.replace(/\s+/g, "");
+      const angkatan = extractAngkatanFromNim(cleanNim);
       const generatedEmail = `${cleanNim.toLowerCase()}@mahasiswa.lms.ac.id`;
       const defaultPassword = `Mhs${cleanNim}`;
 
@@ -158,6 +160,7 @@ export async function POST(request: Request) {
           nim: cleanNim,
           prodi,
           kelas,
+          angkatan,
           role: "mahasiswa",
           is_active: true,
         });

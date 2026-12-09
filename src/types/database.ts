@@ -1,6 +1,14 @@
 export type UserRole = "super_admin" | "dosen" | "mahasiswa";
-export type AssessmentType = "quiz" | "assignment" | "network_lab";
-export type QuestionType = "multiple_choice" | "essay";
+export type AssessmentType = "quiz" | "assignment" | "network_lab" | "diagram_lab";
+export type QuestionType = "multiple_choice" | "essay" | "cisco_sim" | "diagram_sim";
+
+export interface AppSettings {
+  id: string;
+  academic_year: string;
+  semester_type: "Ganjil" | "Genap";
+  updated_at: string;
+  updated_by: string | null;
+}
 
 export interface Profile {
   id: string;
@@ -9,6 +17,7 @@ export interface Profile {
   nim: string | null;
   prodi: string | null;
   kelas: string | null;
+  angkatan?: string | null;
   role: UserRole;
   is_active: boolean;
   created_at: string;
@@ -68,10 +77,61 @@ export interface Assessment {
   essay_seconds?: number | null;
   max_attempts: number;
   is_published: boolean;
+  shuffle_questions?: boolean;
+  require_camera?: boolean;
   lab_instructions?: string | null;
   initial_topology?: NetworkTopology | null;
   created_by: string | null;
   created_at: string;
+}
+
+export type DiagramKind = "flowchart" | "activity" | "usecase" | "erd";
+
+export type DiagramShapeType =
+  | "fc_terminator"
+  | "fc_process"
+  | "fc_decision"
+  | "fc_io"
+  | "fc_document"
+  | "act_initial"
+  | "act_final"
+  | "act_action"
+  | "act_decision"
+  | "act_fork"
+  | "act_swimlane"
+  | "uc_actor"
+  | "uc_usecase"
+  | "uc_system"
+  | "erd_entity"
+  | "erd_weak_entity"
+  | "erd_attribute"
+  | "erd_key_attribute"
+  | "erd_relationship";
+
+export interface DiagramNode {
+  id: string;
+  shape: DiagramShapeType;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fill?: string;
+}
+
+export interface DiagramEdge {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  label?: string;
+  style?: "solid" | "dashed";
+  arrow?: "end" | "none" | "both";
+}
+
+export interface DiagramData {
+  kind: DiagramKind;
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
 }
 
 export type NetDeviceType =
@@ -196,6 +256,9 @@ export interface ActivityLogEntry {
     | "split_screen"
     | "fullscreen_exit"
     | "paste_blocked"
+    | "looking_down"
+    | "phone_detected"
+    | "camera_off"
     | "quiz_started"
     | "quiz_submitted";
   timestamp: string;

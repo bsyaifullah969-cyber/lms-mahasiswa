@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
 import {
   createDefaultRouterInterfaces,
   getNodeAllIps,
@@ -110,6 +111,8 @@ export default function NetworkSimulatorClient({
 
   const isReadOnly = mode === "review" || submitted;
   const enforceFullscreen = mode === "student" && !submitted;
+  const requireCamera = mode === "student" && !submitted && assessment.require_camera !== false;
+  const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
 
   const [started, setStarted] = useState<boolean>(!enforceFullscreen);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
@@ -1520,13 +1523,24 @@ export default function NetworkSimulatorClient({
             </ul>
           </div>
 
+          {requireCamera && (
+            <CameraProctorWidget
+              active={false}
+              compact={false}
+              onCameraReadyChange={(ready) => setCameraReady(ready)}
+            />
+          )}
+
           <button
             type="button"
+            disabled={requireCamera && !cameraReady}
             onClick={handleStartLab}
-            className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             <Maximize2 className="w-4 h-4" />
-            Masuk Layar Penuh &amp; Mulai Praktikum
+            {requireCamera && !cameraReady
+              ? "Aktifkan Kamera Terlebih Dahulu untuk Memulai"
+              : "Masuk Layar Penuh & Mulai Praktikum"}
           </button>
         </div>
       </div>
@@ -1809,6 +1823,27 @@ export default function NetworkSimulatorClient({
             </div>
           </div>
         </div>
+      )}
+
+      {/* KAMERA PENGAWAS AI (DETEKSI MENUNDUK & MEMOTRET LAYAR) */}
+      {requireCamera && started && !submitted && (
+        <CameraProctorWidget
+          active={true}
+          compact={true}
+          onViolation={(event: ProctorEvent, detail: string) => {
+            const nextCount = switchCountRef.current + 1;
+            const nextLogs: ActivityLogEntry[] = [
+              ...activityLogsRef.current,
+              { event, timestamp: new Date().toISOString(), detail },
+            ];
+            switchCountRef.current = nextCount;
+            activityLogsRef.current = nextLogs;
+            setTabSwitchCount(nextCount);
+            setActivityLogs(nextLogs);
+            setStatusToast(`⚠️ Pengawas AI: ${detail}`);
+            setTimeout(() => setStatusToast(null), 4500);
+          }}
+        />
       )}
 
       {/* BANNER READ-ONLY SETELAH MAHASISWA MENGUMPULKAN */}

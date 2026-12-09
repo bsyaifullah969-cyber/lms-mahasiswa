@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { detectAiEssay, recommendEssayGrade } from "@/lib/aiDetector";
+import DiagramEditorCanvas, { parseDiagramJson } from "@/components/DiagramEditorCanvas";
+import EmbeddedCiscoSim, { parseTopologyJson } from "@/components/EmbeddedCiscoSim";
 import type {
   Assessment,
   AssignmentSubmission,
@@ -321,7 +323,7 @@ export default function AssessmentResultsClient({
     let manualScore = 0;
 
     for (const q of questions) {
-      if (q.type !== "essay") continue;
+      if (q.type === "multiple_choice") continue;
       const ans = attemptAnswers.find((a) => a.question_id === q.id);
       if (!ans) continue;
 
@@ -424,6 +426,8 @@ export default function AssessmentResultsClient({
             ? `Histori Pengerjaan, Penalti & Kesempatan: ${assessment.title}`
             : assessment.type === "network_lab"
             ? `Pengumpulan Praktikum Jaringan: ${assessment.title}`
+            : assessment.type === "diagram_lab"
+            ? `Pengumpulan Praktikum Diagram (Draw.io): ${assessment.title}`
             : `Pengumpulan Penugasan: ${assessment.title}`}
         </h1>
         <p className="text-sm text-slate-500">
@@ -736,7 +740,10 @@ export default function AssessmentResultsClient({
                                   log.event === "window_blur" ||
                                   log.event === "split_screen" ||
                                   log.event === "fullscreen_exit" ||
-                                  log.event === "paste_blocked";
+                                  log.event === "paste_blocked" ||
+                                  log.event === "looking_down" ||
+                                  log.event === "phone_detected" ||
+                                  log.event === "camera_off";
                                 return (
                                   <div
                                     key={i}
@@ -758,6 +765,12 @@ export default function AssessmentResultsClient({
                                           ? "🚫 Keluar Mode Layar Penuh"
                                           : log.event === "paste_blocked"
                                           ? "🚫 Percobaan Paste Diblokir"
+                                          : log.event === "looking_down"
+                                          ? "📷 Kamera AI: Terdeteksi Menunduk"
+                                          : log.event === "phone_detected"
+                                          ? "📱 Kamera AI: Indikasi Memotret Layar / HP"
+                                          : log.event === "camera_off"
+                                          ? "🎥 Kamera AI: Kamera Mati / Tertutup"
                                           : log.event === "tab_returned"
                                           ? "↩️ Kembali ke Halaman Soal"
                                           : log.event === "quiz_started"
@@ -826,6 +839,43 @@ export default function AssessmentResultsClient({
                                         ? `Benar (+${ans.points_awarded})`
                                         : "Salah (0)"}
                                     </span>
+                                  </div>
+                                ) : q.type === "diagram_sim" || q.type === "cisco_sim" ? (
+                                  <div className="space-y-3">
+                                    {q.type === "diagram_sim" ? (
+                                      <DiagramEditorCanvas
+                                        value={parseDiagramJson(ans?.essay_answer)}
+                                        readOnly
+                                        heightClass="h-[360px]"
+                                      />
+                                    ) : (
+                                      <EmbeddedCiscoSim
+                                        value={parseTopologyJson(ans?.essay_answer)}
+                                        readOnly
+                                        heightClass="h-[360px]"
+                                      />
+                                    )}
+                                    <div className="flex items-center gap-2">
+                                      <label className="text-xs font-medium text-slate-600">
+                                        Nilai Simulasi (0–{q.points}):
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        max={q.points}
+                                        value={
+                                          essayScores[scoreKey] ??
+                                          String(ans?.points_awarded ?? 0)
+                                        }
+                                        onChange={(e) =>
+                                          setEssayScores((prev) => ({
+                                            ...prev,
+                                            [scoreKey]: e.target.value,
+                                          }))
+                                        }
+                                        className="w-24 px-2.5 py-1 rounded-lg border border-slate-300 text-xs"
+                                      />
+                                    </div>
                                   </div>
                                 ) : (
                                   (() => {
@@ -950,7 +1000,7 @@ export default function AssessmentResultsClient({
                             );
                           })}
 
-                          {questions.some((q) => q.type === "essay") && (
+                          {questions.some((q) => q.type !== "multiple_choice") && (
                             <div className="flex justify-end">
                               <button
                                 onClick={() => handleSaveEssayGrades(at)}
@@ -973,7 +1023,7 @@ export default function AssessmentResultsClient({
             </div>
           )}
         </div>
-      ) : assessment.type === "network_lab" ? (
+      ) : assessment.type === "network_lab" || assessment.type === "diagram_lab" ? (
         /* MODE NETWORK LAB: DAFTAR PENGUMPULAN TOPOLOGI MAHASISWA */
         <div className="space-y-3">
           {labSubmissions.length === 0 ? (
@@ -1073,11 +1123,15 @@ export default function AssessmentResultsClient({
                         );
                       })()}
                       <Link
-                        href={`/courses/${courseId}/assessments/${assessment.id}/lab?reviewStudentId=${lab.student_id}`}
+                        href={`/courses/${courseId}/assessments/${assessment.id}/${
+                          assessment.type === "diagram_lab" ? "diagram" : "lab"
+                        }?reviewStudentId=${lab.student_id}`}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-semibold"
                       >
                         <Network className="w-3.5 h-3.5" />
-                        Buka &amp; Uji Topologi
+                        {assessment.type === "diagram_lab"
+                          ? "Buka & Lihat Diagram"
+                          : "Buka & Uji Topologi"}
                       </Link>
                       <button
                         type="button"

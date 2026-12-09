@@ -127,15 +127,19 @@ export default function CourseDetailClient({
   const [asEssaySeconds, setAsEssaySeconds] = useState("180");
   const [asMaxAttempts, setAsMaxAttempts] = useState("1");
   const [asPublishNow, setAsPublishNow] = useState(false);
+  const [asShuffleQuestions, setAsShuffleQuestions] = useState(true);
+  const [asRequireCamera, setAsRequireCamera] = useState(true);
   const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
 
-  // Modal Edit Waktu Pengerjaan (Quiz & Praktikum Jaringan)
+  // Modal Edit Waktu Pengerjaan (Quiz & Praktikum)
   const [editingTimeAsmt, setEditingTimeAsmt] = useState<Assessment | null>(null);
   const [editTimeDueDate, setEditTimeDueDate] = useState("");
   const [editTimeDuration, setEditTimeDuration] = useState("60");
   const [editTimeUnlimited, setEditTimeUnlimited] = useState(false);
+  const [editTimeShuffle, setEditTimeShuffle] = useState(true);
+  const [editTimeRequireCamera, setEditTimeRequireCamera] = useState(true);
   const [editTimeMcSecs, setEditTimeMcSecs] = useState("60");
   const [editTimeEssaySecs, setEditTimeEssaySecs] = useState("180");
   const [savingTime, setSavingTime] = useState(false);
@@ -268,7 +272,7 @@ export default function CourseDetailClient({
         duration_minutes:
           asType === "quiz"
             ? Math.max(5, Number(asDuration) || 60)
-            : asType === "network_lab"
+            : asType === "network_lab" || asType === "diagram_lab"
             ? asLabUnlimitedTime
               ? null
               : Math.max(5, Number(asDuration) || 60)
@@ -278,7 +282,12 @@ export default function CourseDetailClient({
           asType === "quiz" ? Math.max(15, Number(asEssaySeconds) || 180) : null,
         max_attempts: asType === "quiz" ? Math.max(1, Number(asMaxAttempts) || 1) : 1,
         is_published: asType === "assignment" ? true : asPublishNow,
-        lab_instructions: asType === "network_lab" ? asLabInstructions.trim() || null : null,
+        shuffle_questions: asType === "quiz" ? asShuffleQuestions : true,
+        require_camera: asType !== "assignment" ? asRequireCamera : false,
+        lab_instructions:
+          asType === "network_lab" || asType === "diagram_lab"
+            ? asLabInstructions.trim() || null
+            : null,
         created_by: profile.id,
       })
       .select()
@@ -336,8 +345,12 @@ export default function CourseDetailClient({
       d.getHours()
     )}:${pad(d.getMinutes())}`;
     setEditTimeDueDate(localStr);
-    const isUnlimited = a.type === "network_lab" && (!a.duration_minutes || a.duration_minutes <= 0);
+    const isUnlimited =
+      (a.type === "network_lab" || a.type === "diagram_lab") &&
+      (!a.duration_minutes || a.duration_minutes <= 0);
     setEditTimeUnlimited(isUnlimited);
+    setEditTimeShuffle(a.shuffle_questions !== false);
+    setEditTimeRequireCamera(a.require_camera !== false);
     setEditTimeDuration(String(a.duration_minutes || 60));
     setEditTimeMcSecs(String(a.mc_seconds ?? 60));
     setEditTimeEssaySecs(String(a.essay_seconds ?? 180));
@@ -352,13 +365,16 @@ export default function CourseDetailClient({
     const updatePayload: Record<string, unknown> = {
       due_date: new Date(editTimeDueDate).toISOString(),
       duration_minutes:
-        editingTimeAsmt.type === "network_lab" && editTimeUnlimited
+        (editingTimeAsmt.type === "network_lab" || editingTimeAsmt.type === "diagram_lab") &&
+        editTimeUnlimited
           ? null
           : Math.max(5, Number(editTimeDuration) || 60),
+      require_camera: editTimeRequireCamera,
     };
     if (editingTimeAsmt.type === "quiz") {
       updatePayload.mc_seconds = Math.max(10, Number(editTimeMcSecs) || 60);
       updatePayload.essay_seconds = Math.max(15, Number(editTimeEssaySecs) || 180);
+      updatePayload.shuffle_questions = editTimeShuffle;
     }
 
     const { data, error } = await supabase
@@ -1000,8 +1016,11 @@ export default function CourseDetailClient({
                     onChange={(e) => setAsType(e.target.value as AssessmentType)}
                     className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
                   >
-                    <option value="quiz">Kuis / Ujian (Soal PG &amp; Essay)</option>
+                    <option value="quiz">Kuis / Ujian (PG, Essay, Simulasi Cisco/Draw.io)</option>
                     <option value="assignment">Penugasan (Upload File Mahasiswa)</option>
+                    <option value="diagram_lab">
+                      Praktikum Diagram (Draw.io: Flowchart, Activity, Use Case, ERD)
+                    </option>
                     {hasNetworkSim && (
                       <option value="network_lab">
                         Praktikum Jaringan (Simulasi Packet Tracer)
@@ -1092,9 +1111,29 @@ export default function CourseDetailClient({
                         </option>
                       </select>
                     </div>
+                    <div className="md:col-span-2 flex flex-wrap gap-4 pt-1">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={asShuffleQuestions}
+                          onChange={(e) => setAsShuffleQuestions(e.target.checked)}
+                          className="accent-indigo-600 rounded"
+                        />
+                        Acak urutan soal untuk setiap mahasiswa
+                      </label>
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={asRequireCamera}
+                          onChange={(e) => setAsRequireCamera(e.target.checked)}
+                          className="accent-indigo-600 rounded"
+                        />
+                        Wajib ON Kamera &amp; Deteksi AI (Menunduk / Memotret Layar)
+                      </label>
+                    </div>
                   </>
                 )}
-                {asType === "network_lab" && (
+                {(asType === "network_lab" || asType === "diagram_lab") && (
                   <>
                     <div className="space-y-2">
                       <label className="block text-xs font-medium text-slate-700">
@@ -1117,6 +1156,15 @@ export default function CourseDetailClient({
                           className="accent-indigo-600 rounded"
                         />
                         Nonaktifkan waktu pengerjaan (Tanpa batas waktu)
+                      </label>
+                      <label className="block inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={asRequireCamera}
+                          onChange={(e) => setAsRequireCamera(e.target.checked)}
+                          className="accent-indigo-600 rounded"
+                        />
+                        Wajib ON Kamera &amp; Deteksi Cheating AI
                       </label>
                     </div>
                     <div className="md:col-span-2">
@@ -1188,7 +1236,8 @@ export default function CourseDetailClient({
             ) : (
               assessments.map((a) => {
                 const isUnlimitedLab =
-                  a.type === "network_lab" && (!a.duration_minutes || a.duration_minutes <= 0);
+                  (a.type === "network_lab" || a.type === "diagram_lab") &&
+                  (!a.duration_minutes || a.duration_minutes <= 0);
                 const isPastDue = !isUnlimitedLab && new Date(a.due_date) < new Date();
                 const submittedAttempts = myAttempts.filter(
                   (at) => at.assessment_id === a.id && at.status === "submitted"
@@ -1214,6 +1263,8 @@ export default function CourseDetailClient({
                               ? "bg-indigo-50 text-indigo-700"
                               : a.type === "network_lab"
                               ? "bg-cyan-50 text-cyan-800"
+                              : a.type === "diagram_lab"
+                              ? "bg-purple-50 text-purple-800"
                               : "bg-emerald-50 text-emerald-700"
                           }`}
                         >
@@ -1221,9 +1272,24 @@ export default function CourseDetailClient({
                             ? "Kuis / Soal"
                             : a.type === "network_lab"
                             ? "Praktikum Jaringan"
+                            : a.type === "diagram_lab"
+                            ? "Praktikum Diagram (Draw.io)"
                             : "Penugasan Upload"}
                         </span>
-                        {canManage && (a.type === "quiz" || a.type === "network_lab") && (
+                        {a.type === "quiz" && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600">
+                            {a.shuffle_questions !== false ? "Soal Acak" : "Soal Urut"}
+                          </span>
+                        )}
+                        {a.type !== "assignment" && a.require_camera !== false && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700">
+                            Wajib Kamera
+                          </span>
+                        )}
+                        {canManage &&
+                          (a.type === "quiz" ||
+                            a.type === "network_lab" ||
+                            a.type === "diagram_lab") && (
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                               a.is_published
@@ -1325,7 +1391,7 @@ export default function CourseDetailClient({
                               Histori &amp; Nilai
                             </Link>
                           </>
-                        ) : a.type === "network_lab" ? (
+                        ) : a.type === "network_lab" || a.type === "diagram_lab" ? (
                           <>
                             {!a.is_published ? (
                               <button
@@ -1349,11 +1415,13 @@ export default function CourseDetailClient({
                               </button>
                             )}
                             <Link
-                              href={`/courses/${course.id}/assessments/${a.id}/lab?preview=true`}
+                              href={`/courses/${course.id}/assessments/${a.id}/${
+                                a.type === "diagram_lab" ? "diagram" : "lab"
+                              }?preview=true`}
                               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-800 text-xs font-semibold"
                             >
                               <Network className="w-3.5 h-3.5" />
-                              Testing Lab
+                              {a.type === "diagram_lab" ? "Testing Diagram" : "Testing Lab"}
                             </Link>
                             <Link
                               href={`/courses/${course.id}/assessments/${a.id}/results`}
@@ -1372,12 +1440,14 @@ export default function CourseDetailClient({
                             Lihat Pengumpulan
                           </Link>
                         )}
-                        {(a.type === "quiz" || a.type === "network_lab") && (
+                        {(a.type === "quiz" ||
+                          a.type === "network_lab" ||
+                          a.type === "diagram_lab") && (
                           <button
                             type="button"
                             onClick={() => openEditTimeModal(a)}
                             className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-semibold cursor-pointer"
-                            title="Edit waktu pengerjaan"
+                            title="Edit waktu & pengaturan"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                             Edit Waktu
@@ -1420,14 +1490,18 @@ export default function CourseDetailClient({
                               </span>
                             ) : null}
                           </>
-                        ) : a.type === "network_lab" ? (
+                        ) : a.type === "network_lab" || a.type === "diagram_lab" ? (
                           <Link
-                            href={`/courses/${course.id}/assessments/${a.id}/lab`}
+                            href={`/courses/${course.id}/assessments/${a.id}/${
+                              a.type === "diagram_lab" ? "diagram" : "lab"
+                            }`}
                             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold ${
                               labSubmission?.status === "submitted"
                                 ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                 : isPastDue
                                 ? "bg-slate-100 text-slate-500"
+                                : a.type === "diagram_lab"
+                                ? "bg-purple-600 hover:bg-purple-700 text-white"
                                 : "bg-cyan-600 hover:bg-cyan-700 text-white"
                             }`}
                           >
@@ -1437,9 +1511,13 @@ export default function CourseDetailClient({
                                 ? `Lihat Hasil · Nilai: ${labSubmission.grade}`
                                 : "Lihat Pekerjaan Terkumpul"
                               : labSubmission?.status === "draft"
-                              ? "Lanjutkan Draft Lab"
+                              ? a.type === "diagram_lab"
+                                ? "Lanjutkan Draft Diagram"
+                                : "Lanjutkan Draft Lab"
                               : isPastDue
                               ? "Tenggat Berakhir"
+                              : a.type === "diagram_lab"
+                              ? "Kerjakan Praktikum Diagram"
                               : "Kerjakan Praktikum Jaringan"}
                           </Link>
                         ) : (
@@ -2112,7 +2190,8 @@ export default function CourseDetailClient({
                   onChange={(e) => setEditTimeDuration(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-400"
                 />
-                {editingTimeAsmt.type === "network_lab" && (
+                {(editingTimeAsmt.type === "network_lab" ||
+                  editingTimeAsmt.type === "diagram_lab") && (
                   <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -2121,6 +2200,29 @@ export default function CourseDetailClient({
                       className="accent-indigo-600 rounded"
                     />
                     Nonaktifkan waktu pengerjaan (Tanpa batas waktu)
+                  </label>
+                )}
+              </div>
+
+              <div className="space-y-1.5 pt-1">
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={editTimeRequireCamera}
+                    onChange={(e) => setEditTimeRequireCamera(e.target.checked)}
+                    className="accent-indigo-600 rounded"
+                  />
+                  Wajib ON Kamera &amp; Deteksi AI (Menunduk / Memotret Layar)
+                </label>
+                {editingTimeAsmt.type === "quiz" && (
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={editTimeShuffle}
+                      onChange={(e) => setEditTimeShuffle(e.target.checked)}
+                      className="accent-indigo-600 rounded"
+                    />
+                    Acak urutan soal untuk mahasiswa
                   </label>
                 )}
               </div>

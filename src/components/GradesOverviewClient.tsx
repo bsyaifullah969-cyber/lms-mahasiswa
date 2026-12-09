@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import * as XLSX from "xlsx";
+import { extractAngkatanFromNim } from "@/lib/academic";
 import type {
   Assessment,
   AssignmentSubmission,
@@ -38,6 +39,7 @@ export default function GradesOverviewClient({
   const [selectedCourseId, setSelectedCourseId] = useState<string>("all");
   const [prodiFilter, setProdiFilter] = useState<string>("all");
   const [kelasFilter, setKelasFilter] = useState<string>("all");
+  const [angkatanFilter, setAngkatanFilter] = useState<string>("all");
   const [search, setSearch] = useState<string>("");
 
   const visibleCourses =
@@ -71,6 +73,14 @@ export default function GradesOverviewClient({
     )
   ).sort();
 
+  const uniqueAngkatan = Array.from(
+    new Set(
+      students
+        .map((s) => s.angkatan || extractAngkatanFromNim(s.nim))
+        .filter((a): a is string => !!a)
+    )
+  ).sort((a, b) => b.localeCompare(a));
+
   const enrolledSet = new Set(enrollments.map((e) => `${e.course_id}_${e.student_id}`));
 
   const filteredStudents = students.filter((s) => {
@@ -81,6 +91,8 @@ export default function GradesOverviewClient({
       }
       if (prodiFilter !== "all" && (s.prodi || "") !== prodiFilter) return false;
       if (kelasFilter !== "all" && (s.kelas || "") !== kelasFilter) return false;
+      const sAngk = s.angkatan || extractAngkatanFromNim(s.nim) || "";
+      if (angkatanFilter !== "all" && sAngk !== angkatanFilter) return false;
       const q = search.trim().toLowerCase();
       if (
         q &&
@@ -104,7 +116,7 @@ export default function GradesOverviewClient({
         (a) => a.assessment_id === assessment.id && a.student_id === studentId
       );
       return at ? Number(at.total_score) : "-";
-    } else if (assessment.type === "network_lab") {
+    } else if (assessment.type === "network_lab" || assessment.type === "diagram_lab") {
       const lab = labSubmissions.find(
         (l) => l.assessment_id === assessment.id && l.student_id === studentId
       );
@@ -275,6 +287,19 @@ export default function GradesOverviewClient({
               </option>
             ))}
           </select>
+
+          <select
+            value={angkatanFilter}
+            onChange={(e) => setAngkatanFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+          >
+            <option value="all">Semua Angkatan</option>
+            {uniqueAngkatan.map((a) => (
+              <option key={a} value={a}>
+                Angkatan {a}
+              </option>
+            ))}
+          </select>
         </div>
       )}
 
@@ -382,7 +407,12 @@ export default function GradesOverviewClient({
                         {idx + 1}
                       </td>
                       <td className="px-3.5 py-3 font-mono font-semibold text-slate-700 border-r border-slate-100 whitespace-nowrap">
-                        {s.nim || "-"}
+                        <div>{s.nim || "-"}</div>
+                        {(s.angkatan || extractAngkatanFromNim(s.nim)) && (
+                          <div className="text-[10px] font-sans text-amber-700 font-semibold">
+                            Angk. {s.angkatan || extractAngkatanFromNim(s.nim)}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3.5 py-3 font-medium text-slate-900 border-r border-slate-100 whitespace-nowrap">
                         <div>{s.full_name}</div>

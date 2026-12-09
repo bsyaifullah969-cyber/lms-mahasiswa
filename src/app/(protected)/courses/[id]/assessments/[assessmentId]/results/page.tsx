@@ -87,7 +87,7 @@ export default async function AssessmentResultsPage({
         initialLabSubmissions={[]}
       />
     );
-  } else if (assessment.type === "network_lab") {
+  } else if (assessment.type === "network_lab" || assessment.type === "diagram_lab") {
     const { data: labSubmissions } = await supabase
       .from("network_lab_submissions")
       .select("*, student:profiles!network_lab_submissions_student_id_fkey(*)")

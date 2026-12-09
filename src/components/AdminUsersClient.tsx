@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { extractAngkatanFromNim } from "@/lib/academic";
 import type { Profile, UserRole } from "@/types/database";
 import {
   UserPlus,
@@ -29,6 +30,7 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
   const [users, setUsers] = useState<Profile[]>(initialUsers);
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [prodiFilter, setProdiFilter] = useState<string>("all");
+  const [angkatanFilter, setAngkatanFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
 
   // Form Buat User Baru
@@ -59,6 +61,16 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
   const uniqueProdiList = Array.from(
     new Set(users.map((u) => u.prodi).filter((p): p is string => !!p && p.trim().length > 0))
   ).sort();
+
+  const uniqueAngkatanList = Array.from(
+    new Set(
+      users
+        .map((u) =>
+          u.role === "mahasiswa" ? u.angkatan || extractAngkatanFromNim(u.nim) : null
+        )
+        .filter((a): a is string => !!a)
+    )
+  ).sort((a, b) => b.localeCompare(a));
 
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault();
@@ -213,14 +225,18 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
   const filtered = users.filter((u) => {
     const matchRole = roleFilter === "all" || u.role === roleFilter;
     const matchProdi = prodiFilter === "all" || (u.prodi || "") === prodiFilter;
+    const uAngk =
+      u.role === "mahasiswa" ? u.angkatan || extractAngkatanFromNim(u.nim) || "" : "";
+    const matchAngkatan = angkatanFilter === "all" || uAngk === angkatanFilter;
     const q = search.toLowerCase();
     const matchQuery =
       !q ||
       u.full_name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
       (u.nim && u.nim.toLowerCase().includes(q)) ||
-      (u.prodi && u.prodi.toLowerCase().includes(q));
-    return matchRole && matchProdi && matchQuery;
+      (u.prodi && u.prodi.toLowerCase().includes(q)) ||
+      uAngk.includes(q);
+    return matchRole && matchProdi && matchAngkatan && matchQuery;
   });
 
   const roleBadge: Record<UserRole, string> = {
@@ -552,6 +568,19 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
                 </option>
               ))}
             </select>
+
+            <select
+              value={angkatanFilter}
+              onChange={(e) => setAngkatanFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+            >
+              <option value="all">Semua Angkatan</option>
+              {uniqueAngkatanList.map((a) => (
+                <option key={a} value={a}>
+                  Angkatan {a}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex flex-wrap gap-1.5">
@@ -602,7 +631,12 @@ export default function AdminUsersClient({ initialUsers }: { initialUsers: Profi
                       <p className="text-xs text-slate-500">{u.email}</p>
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs text-slate-600">
-                      {u.nim || "-"}
+                      <p>{u.nim || "-"}</p>
+                      {u.role === "mahasiswa" && (u.angkatan || extractAngkatanFromNim(u.nim)) && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 font-sans text-[10px] font-semibold">
+                          Angk. {u.angkatan || extractAngkatanFromNim(u.nim)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-slate-700">
                       <p>{u.prodi || "-"}</p>
