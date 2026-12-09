@@ -20,6 +20,13 @@ export interface Profile {
   angkatan?: string | null;
   face_photo_url?: string | null;
   face_embedding?: number[] | null;
+  face_training_samples?: {
+    uploaded?: number[] | null;
+    front?: number[] | null;
+    left?: number[] | null;
+    right?: number[] | null;
+    trained_at?: string;
+  } | null;
   role: UserRole;
   is_active: boolean;
   created_at: string;

@@ -1530,6 +1530,7 @@ export default function NetworkSimulatorClient({
               active={false}
               compact={false}
               referenceEmbedding={profile.face_embedding}
+              referenceSamples={profile.face_training_samples}
               onCameraReadyChange={(ready) => setCameraReady(ready)}
             />
           )}

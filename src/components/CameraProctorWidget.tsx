@@ -7,7 +7,11 @@ import {
   captureLmsPageScreenshot,
 } from "@/lib/proctorMedia";
 import { loadYoloV8, detectObjectsYoloV8 } from "@/lib/yoloDetector";
-import { extractFaceEmbedding, computeFaceSimilarity } from "@/lib/faceVerify";
+import { extractFaceEmbedding } from "@/lib/faceVerify";
+import {
+  evaluateMultiAngleSimilarity,
+  type FaceTrainingSamples,
+} from "@/lib/faceMath";
 import {
   Camera,
   CameraOff,
@@ -16,6 +20,10 @@ import {
   UserCheck,
   UserX,
   Loader2,
+  CheckCircle2,
+  ArrowLeft,
+  ArrowRight,
+  ScanFace,
 } from "lucide-react";
 
 export type ProctorEvent =
@@ -28,6 +36,7 @@ export type ProctorEvent =
 interface Props {
   active: boolean;
   referenceEmbedding?: number[] | null;
+  referenceSamples?: FaceTrainingSamples | null;
   onCameraReadyChange?: (ready: boolean, errorMsg?: string) => void;
   onViolation?: (
     event: ProctorEvent,
@@ -36,6 +45,9 @@ interface Props {
   ) => void;
   compact?: boolean;
 }
+
+// Cache hasil training multi-sudut sesi ini agar langsung dipakai saat transisi Pra-Mulai -> Ujian
+let sessionTrainedSamples: FaceTrainingSamples | null = null;
 
 // Singleton MediaPipe FaceLandmarker 3D (dimuat sekali saja di browser)
 let faceLandmarkerPromise: Promise<import("@mediapipe/tasks-vision").FaceLandmarker> | null =
@@ -115,6 +127,7 @@ function extractHeadPoseDegrees(matrixData: number[]): { yaw: number; pitch: num
 export default function CameraProctorWidget({
   active,
   referenceEmbedding,
+  referenceSamples,
   onCameraReadyChange,
   onViolation,
   compact = true,
@@ -125,6 +138,23 @@ export default function CameraProctorWidget({
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<"loading" | "ready" | "error">("loading");
+
+  // State Kalibrasi Multi-Sudut Pra-Ujian (Depan -> Kiri -> Kanan -> Simpan ke Backend)
+  const [calibStep, setCalibStep] = useState<"front" | "left" | "right" | "saving" | "done">(
+    "front"
+  );
+  const [calibFeedback, setCalibFeedback] = useState<string>(
+    "Hadapkan wajah lurus ke depan kamera..."
+  );
+  const [calibPhotoMatch, setCalibPhotoMatch] = useState<number | null>(null);
+  const [calibLiveYaw, setCalibLiveYaw] = useState<number>(0);
+  const calibVectorsRef = useRef<{
+    front: number[] | null;
+    left: number[] | null;
+    right: number[] | null;
+    firstSideSign: number;
+  }>({ front: null, left: null, right: null, firstSideSign: 0 });
+  const verifyBusyRef = useRef(false);
 
   const [faceVisible, setFaceVisible] = useState<boolean>(true);
   const [matchScore, setMatchScore] = useState<number | null>(null);
@@ -181,7 +211,10 @@ export default function CameraProctorWidget({
         }
         setCameraError(null);
         setCameraReady(true);
-        onReadyRef.current?.(true);
+        // Pada mode Pra-Mulai (!compact), tombol Mulai dibuka setelah kalibrasi Kiri & Kanan selesai
+        if (compact) {
+          onReadyRef.current?.(true);
+        }
       } catch (err) {
         if (cancelled) return;
         const msg =
@@ -199,7 +232,7 @@ export default function CameraProctorWidget({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [compact]);
 
   // 2. Preload MediaPipe FaceLandmarker 3D + YOLOv8n ONNX
   const yoloBusyRef = useRef(false);
@@ -222,6 +255,133 @@ export default function CameraProctorWidget({
       cancelled = true;
     };
   }, []);
+
+  // 2b. Loop Kalibrasi Training Wajah Pra-Ujian (Depan -> Kiri -> Kanan -> Backend /api/proctor/face-train)
+  useEffect(() => {
+    if (compact || !cameraReady || aiStatus !== "ready" || calibStep === "done" || calibStep === "saving") {
+      return;
+    }
+
+    let cancelled = false;
+    let lastTs = 0;
+
+    const interval = setInterval(async () => {
+      if (cancelled) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+
+      try {
+        const landmarker = await loadFaceLandmarker();
+        const ts = Math.max(performance.now(), lastTs + 1);
+        lastTs = ts;
+        const res = landmarker.detectForVideo(video, ts);
+        const faces = res.faceLandmarks || [];
+        if (faces.length !== 1) {
+          setCalibFeedback(
+            faces.length === 0
+              ? "Posisikan wajah Anda di tengah kamera..."
+              : "Pastikan hanya 1 wajah yang terlihat di kamera!"
+          );
+          return;
+        }
+
+        const mat = res.facialTransformationMatrixes?.[0]?.data;
+        if (!mat || mat.length < 16) return;
+        const { yaw } = extractHeadPoseDegrees(mat);
+        setCalibLiveYaw(yaw);
+        const emb = extractFaceEmbedding(faces[0]);
+        if (!emb) return;
+
+        if (calibStep === "front") {
+          if (Math.abs(yaw) <= 12) {
+            calibVectorsRef.current.front = emb;
+            setCalibStep("left");
+            setCalibFeedback("Bagus! Sekarang tolehkan wajah ke KIRI ←");
+          } else {
+            setCalibFeedback("Hadapkan wajah lurus ke depan kamera...");
+          }
+        } else if (calibStep === "left") {
+          if (Math.abs(yaw) >= 14) {
+            calibVectorsRef.current.left = emb;
+            calibVectorsRef.current.firstSideSign = yaw >= 0 ? 1 : -1;
+            setCalibStep("right");
+            setCalibFeedback("Terekam! Sekarang tolehkan wajah ke KANAN →");
+          } else {
+            setCalibFeedback("Tolehkan wajah sedikit ke KIRI ← (hingga >14°)");
+          }
+        } else if (calibStep === "right") {
+          const oppSide =
+            calibVectorsRef.current.firstSideSign !== 0
+              ? yaw * calibVectorsRef.current.firstSideSign < 0 && Math.abs(yaw) >= 14
+              : Math.abs(yaw) >= 14;
+
+          if (oppSide && calibVectorsRef.current.front && calibVectorsRef.current.left) {
+            calibVectorsRef.current.right = emb;
+            setCalibStep("saving");
+            setCalibFeedback("Menyimpan data training 3 sudut + foto profil ke backend...");
+
+            try {
+              const resp = await fetch("/api/proctor/face-train", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  front: calibVectorsRef.current.front,
+                  left: calibVectorsRef.current.left,
+                  right: calibVectorsRef.current.right,
+                }),
+              });
+              const data = await resp.json();
+              if (!cancelled) {
+                sessionTrainedSamples = data.trainingSamples || {
+                  uploaded: referenceEmbedding || null,
+                  front: calibVectorsRef.current.front,
+                  left: calibVectorsRef.current.left,
+                  right: calibVectorsRef.current.right,
+                };
+                if (typeof data.photoMatchScore === "number") {
+                  setCalibPhotoMatch(data.photoMatchScore);
+                }
+                setCalibStep("done");
+                setCalibFeedback(
+                  data.message || "Data training wajah 3 sudut + foto profil siap!"
+                );
+                onReadyRef.current?.(true);
+              }
+            } catch {
+              if (!cancelled) {
+                sessionTrainedSamples = {
+                  uploaded: referenceEmbedding || null,
+                  front: calibVectorsRef.current.front,
+                  left: calibVectorsRef.current.left,
+                  right: calibVectorsRef.current.right,
+                };
+                setCalibStep("done");
+                setCalibFeedback("Kalibrasi 3 sudut selesai! Siap memulai ujian.");
+                onReadyRef.current?.(true);
+              }
+            }
+          } else {
+            setCalibFeedback("Tolehkan wajah ke arah berlawanan (KANAN → hingga >14°)");
+          }
+        }
+      } catch {
+        // ignore transient frame error
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [compact, cameraReady, aiStatus, calibStep, referenceEmbedding]);
+
+  // Jika model AI gagal dimuat (fallback), tetap izinkan mulai setelah kamera aktif
+  useEffect(() => {
+    if (!compact && cameraReady && aiStatus === "error") {
+      setCalibStep("done");
+      onReadyRef.current?.(true);
+    }
+  }, [compact, cameraReady, aiStatus]);
 
   // 3. Loop Deteksi AI Real-Time setiap 650ms (berjalan saat ujian aktif)
   useEffect(() => {
@@ -401,18 +561,47 @@ export default function CameraProctorWidget({
 
         countersRef.current.turnedOrDown = 0;
 
-        // 4. Parameter: VERIFIKASI IDENTITAS WAJAH TERHADAP DATA TRAINING FOTO MAHASISWA
-        if (referenceEmbedding && referenceEmbedding.length >= 10) {
+        // 4. Parameter: VERIFIKASI IDENTITAS WAJAH MULTI-SUDUT (FOTO UPLOAD + DEPAN/KIRI/KANAN + BACKEND)
+        const combinedSamples: FaceTrainingSamples | null =
+          sessionTrainedSamples ||
+          referenceSamples ||
+          (referenceEmbedding && referenceEmbedding.length >= 10
+            ? { uploaded: referenceEmbedding }
+            : null);
+
+        if (combinedSamples) {
           const liveEmb = extractFaceEmbedding(faces[0]);
           if (liveEmb) {
-            const sim = computeFaceSimilarity(referenceEmbedding, liveEmb);
+            const localEval = evaluateMultiAngleSimilarity(combinedSamples, liveEmb);
+            let sim = localEval.similarity;
+
+            // Verifikasi periodik ke Backend API /api/proctor/face-verify setiap ~5 detik
+            if (countersRef.current.tick % 8 === 0 && !verifyBusyRef.current) {
+              verifyBusyRef.current = true;
+              fetch("/api/proctor/face-verify", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ embedding: liveEmb }),
+              })
+                .then((r) => r.json())
+                .then((d) => {
+                  if (!cancelled && typeof d.similarity === "number") {
+                    setMatchScore(d.similarity);
+                  }
+                })
+                .catch(() => {})
+                .finally(() => {
+                  verifyBusyRef.current = false;
+                });
+            }
+
             setMatchScore(sim);
-            if (sim < 70) {
+            if (sim < 68) {
               countersRef.current.faceMismatch += 1;
               if (countersRef.current.faceMismatch >= 3) {
                 await triggerViolation(
                   "face_mismatch",
-                  `Wajah tidak cocok dengan data training foto profil mahasiswa (kemiripan ${sim}%) — indikasi orang lain / joki!`,
+                  `Wajah tidak cocok dengan data training backend (foto profil + kalibrasi depan/kiri/kanan · kemiripan ${sim}%) — indikasi orang lain / joki!`,
                   `Wajah Tidak Cocok (${sim}%)!`
                 );
               } else {
@@ -441,7 +630,7 @@ export default function CameraProctorWidget({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [active, cameraReady, aiStatus, referenceEmbedding, matchScore]);
+  }, [active, cameraReady, aiStatus, referenceEmbedding, referenceSamples, matchScore]);
 
   if (!compact) {
     return (
@@ -490,6 +679,23 @@ export default function CameraProctorWidget({
             muted
             className="w-full h-full object-cover scale-x-[-1]"
           />
+          {cameraReady && aiStatus === "ready" && calibStep !== "done" && (
+            <div className="absolute bottom-2 inset-x-2 bg-slate-950/85 text-white rounded-lg px-2.5 py-1.5 text-[11px] font-bold flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5">
+                {calibStep === "left" ? (
+                  <ArrowLeft className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                ) : calibStep === "right" ? (
+                  <ArrowRight className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                ) : (
+                  <ScanFace className="w-3.5 h-3.5 text-emerald-400" />
+                )}
+                {calibFeedback}
+              </span>
+              <span className="font-mono text-[10px] text-slate-300 shrink-0">
+                {calibLiveYaw}°
+              </span>
+            </div>
+          )}
           {!cameraReady && (
             <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center text-white bg-slate-900/90">
               <CameraOff className="w-8 h-8 text-red-400 mb-2" />
@@ -499,6 +705,42 @@ export default function CameraProctorWidget({
             </div>
           )}
         </div>
+
+        {/* Progres Kalibrasi Training 3 Sudut (Depan, Kiri, Kanan) + Foto Upload */}
+        {cameraReady && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-2 text-[11px] font-semibold">
+              {[
+                { key: "front", label: "1. Hadap Depan", done: !!calibVectorsRef.current.front },
+                { key: "left", label: "2. Toleh Kiri ←", done: !!calibVectorsRef.current.left },
+                { key: "right", label: "3. Toleh Kanan →", done: !!calibVectorsRef.current.right },
+              ].map((s) => (
+                <div
+                  key={s.key}
+                  className={`px-2.5 py-1.5 rounded-lg border text-center flex items-center justify-center gap-1 ${
+                    s.done
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                      : calibStep === s.key
+                      ? "bg-indigo-50 border-indigo-400 text-indigo-800 ring-1 ring-indigo-300"
+                      : "bg-white border-slate-200 text-slate-400"
+                  }`}
+                >
+                  {s.done && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                  {s.label}
+                </div>
+              ))}
+            </div>
+            {calibStep === "done" && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  {calibFeedback}
+                  {calibPhotoMatch !== null && calibPhotoMatch < 70 && " (Perhatian: perbedaan pencahayaan/pose dengan foto profil)"}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-slate-600">
           <div className="bg-white rounded-lg border border-slate-200 px-2 py-1.5 text-center font-semibold">
