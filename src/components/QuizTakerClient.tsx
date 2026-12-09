@@ -9,6 +9,7 @@ import {
   generateAiExplanation,
 } from "@/lib/aiDetector";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import { captureScreenSnapshot, stopAllProctorStreams } from "@/lib/proctorMedia";
 import DiagramEditorCanvas, { parseDiagramJson } from "@/components/DiagramEditorCanvas";
 import EmbeddedCiscoSim, { parseTopologyJson } from "@/components/EmbeddedCiscoSim";
 import type {
@@ -71,7 +72,7 @@ export default function QuizTakerClient({
   const mcSeconds = Math.max(10, assessment.mc_seconds ?? 60);
   const essaySeconds = Math.max(15, assessment.essay_seconds ?? 180);
   const shouldShuffle = assessment.shuffle_questions !== false;
-  const requireCamera = !isTestMode && assessment.require_camera !== false;
+  const requireCamera = assessment.require_camera !== false;
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
 
   const getQuestionTimeLimit = useCallback(
@@ -209,6 +210,7 @@ export default function QuizTakerClient({
         event: eventType,
         timestamp: new Date().toISOString(),
         detail,
+        screen_snapshot: captureScreenSnapshot(),
       };
       const nextLogs = [...logsRef.current, entry];
 
@@ -377,12 +379,28 @@ export default function QuizTakerClient({
   ]);
 
   const handleCameraViolation = useCallback(
-    (event: ProctorEvent, detail: string) => {
+    (
+      event: ProctorEvent,
+      detail: string,
+      snapshots?: { webcam_snapshot?: string; screen_snapshot?: string }
+    ) => {
       const nextCount = switchCountRef.current + 1;
+      // Batasi maksimal 12 entri yang menyimpan gambar agar payload JSONB tetap cepat
+      const existingSnapCount = logsRef.current.filter(
+        (l) => l.webcam_snapshot || l.screen_snapshot
+      ).length;
+      const includeSnaps = existingSnapCount < 12;
+
       const entry: ActivityLogEntry = {
         event,
         timestamp: new Date().toISOString(),
         detail,
+        ...(includeSnaps && snapshots?.webcam_snapshot
+          ? { webcam_snapshot: snapshots.webcam_snapshot }
+          : {}),
+        ...(includeSnaps && snapshots?.screen_snapshot
+          ? { screen_snapshot: snapshots.screen_snapshot }
+          : {}),
       };
       const nextLogs = [...logsRef.current, entry];
       switchCountRef.current = nextCount;
@@ -569,6 +587,7 @@ export default function QuizTakerClient({
       return;
     }
 
+    stopAllProctorStreams();
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }

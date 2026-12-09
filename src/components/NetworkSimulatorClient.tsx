@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import { stopAllProctorStreams } from "@/lib/proctorMedia";
 import {
   createDefaultRouterInterfaces,
   getNodeAllIps,
@@ -314,6 +315,7 @@ export default function NetworkSimulatorClient({
         );
         setTimeout(() => setStatusToast(null), 4000);
         (navigator as KeyboardLockNav).keyboard?.unlock?.();
+        stopAllProctorStreams();
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
         }
@@ -1825,16 +1827,33 @@ export default function NetworkSimulatorClient({
         </div>
       )}
 
-      {/* KAMERA PENGAWAS AI (DETEKSI MENUNDUK & MEMOTRET LAYAR) */}
+      {/* KAMERA PENGAWAS AI (DETEKSI WAJAH, MENUNDUK & MEMOTRET LAYAR + SCREENSHOT) */}
       {requireCamera && started && !submitted && (
         <CameraProctorWidget
           active={true}
           compact={true}
-          onViolation={(event: ProctorEvent, detail: string) => {
+          onViolation={(
+            event: ProctorEvent,
+            detail: string,
+            snapshots?: { webcam_snapshot?: string; screen_snapshot?: string }
+          ) => {
             const nextCount = switchCountRef.current + 1;
+            const snapCount = activityLogsRef.current.filter(
+              (l) => l.webcam_snapshot || l.screen_snapshot
+            ).length;
             const nextLogs: ActivityLogEntry[] = [
               ...activityLogsRef.current,
-              { event, timestamp: new Date().toISOString(), detail },
+              {
+                event,
+                timestamp: new Date().toISOString(),
+                detail,
+                ...(snapCount < 12 && snapshots?.webcam_snapshot
+                  ? { webcam_snapshot: snapshots.webcam_snapshot }
+                  : {}),
+                ...(snapCount < 12 && snapshots?.screen_snapshot
+                  ? { screen_snapshot: snapshots.screen_snapshot }
+                  : {}),
+              },
             ];
             switchCountRef.current = nextCount;
             activityLogsRef.current = nextLogs;

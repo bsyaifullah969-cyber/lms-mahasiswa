@@ -256,6 +256,7 @@ export interface ActivityLogEntry {
     | "split_screen"
     | "fullscreen_exit"
     | "paste_blocked"
+    | "face_missing"
     | "looking_down"
     | "phone_detected"
     | "camera_off"
@@ -264,6 +265,8 @@ export interface ActivityLogEntry {
   timestamp: string;
   detail?: string;
   away_seconds?: number;
+  webcam_snapshot?: string;
+  screen_snapshot?: string;
 }
 
 export interface QuizAttempt {

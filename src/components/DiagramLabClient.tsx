@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import DiagramEditorCanvas, { EMPTY_DIAGRAM } from "@/components/DiagramEditorCanvas";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import { stopAllProctorStreams } from "@/lib/proctorMedia";
 import type {
   ActivityLogEntry,
   Assessment,
@@ -138,6 +139,7 @@ export default function DiagramLabClient({
       setLastSavedAt(now);
       if (targetStatus === "submitted") {
         setSubmitted(true);
+        stopAllProctorStreams();
         setToast("Diagram berhasil dikumpulkan! Lembar kerja kini terkunci (Mode Lihat Saja).");
         setTimeout(() => setToast(null), 4000);
       } else if (!silent) {
@@ -173,11 +175,28 @@ export default function DiagramLabClient({
   }, [started, submitted, mode, hasTimeLimit, saveProgress]);
 
   const handleCameraViolation = useCallback(
-    (event: ProctorEvent, detail: string) => {
+    (
+      event: ProctorEvent,
+      detail: string,
+      snapshots?: { webcam_snapshot?: string; screen_snapshot?: string }
+    ) => {
       const nextCount = countRef.current + 1;
+      const snapCount = logsRef.current.filter(
+        (l) => l.webcam_snapshot || l.screen_snapshot
+      ).length;
       const nextLogs: ActivityLogEntry[] = [
         ...logsRef.current,
-        { event, timestamp: new Date().toISOString(), detail },
+        {
+          event,
+          timestamp: new Date().toISOString(),
+          detail,
+          ...(snapCount < 12 && snapshots?.webcam_snapshot
+            ? { webcam_snapshot: snapshots.webcam_snapshot }
+            : {}),
+          ...(snapCount < 12 && snapshots?.screen_snapshot
+            ? { screen_snapshot: snapshots.screen_snapshot }
+            : {}),
+        },
       ];
       countRef.current = nextCount;
       logsRef.current = nextLogs;

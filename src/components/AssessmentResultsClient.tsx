@@ -35,6 +35,8 @@ import {
   Network,
   Sparkles,
   Terminal,
+  Camera,
+  X,
 } from "lucide-react";
 
 interface Props {
@@ -141,6 +143,9 @@ export default function AssessmentResultsClient({
   const [labSubmissions, setLabSubmissions] =
     useState<NetworkLabSubmission[]>(initialLabSubmissions);
   const [expandedCliLabId, setExpandedCliLabId] = useState<string | null>(null);
+  const [lightboxImg, setLightboxImg] = useState<{ src: string; caption: string } | null>(
+    null
+  );
   const [labGrades, setLabGrades] = useState<
     Record<string, { grade: string; feedback: string }>
   >(() => {
@@ -741,51 +746,108 @@ export default function AssessmentResultsClient({
                                   log.event === "split_screen" ||
                                   log.event === "fullscreen_exit" ||
                                   log.event === "paste_blocked" ||
+                                  log.event === "face_missing" ||
                                   log.event === "looking_down" ||
                                   log.event === "phone_detected" ||
                                   log.event === "camera_off";
                                 return (
                                   <div
                                     key={i}
-                                    className={`px-4 py-2.5 text-xs flex items-center justify-between gap-4 ${
+                                    className={`px-4 py-2.5 text-xs space-y-2 ${
                                       isViolation
                                         ? "bg-red-50/70 text-red-800"
                                         : "text-slate-700"
                                     }`}
                                   >
-                                    <div>
-                                      <span className="font-semibold">
-                                        {log.event === "tab_hidden"
-                                          ? "⚠️ Pindah Tab / Minimize"
-                                          : log.event === "window_blur"
-                                          ? "⚠️ Keluar Jendela Browser"
-                                          : log.event === "split_screen"
-                                          ? "🚫 Split-Screen / Dual Window Terdeteksi"
-                                          : log.event === "fullscreen_exit"
-                                          ? "🚫 Keluar Mode Layar Penuh"
-                                          : log.event === "paste_blocked"
-                                          ? "🚫 Percobaan Paste Diblokir"
-                                          : log.event === "looking_down"
-                                          ? "📷 Kamera AI: Terdeteksi Menunduk"
-                                          : log.event === "phone_detected"
-                                          ? "📱 Kamera AI: Indikasi Memotret Layar / HP"
-                                          : log.event === "camera_off"
-                                          ? "🎥 Kamera AI: Kamera Mati / Tertutup"
-                                          : log.event === "tab_returned"
-                                          ? "↩️ Kembali ke Halaman Soal"
-                                          : log.event === "quiz_started"
-                                          ? "▶️ Mulai Mengerjakan"
-                                          : "✅ Mengumpulkan Jawaban"}
-                                      </span>
-                                      {log.detail && (
-                                        <span className="ml-2 text-slate-500">
-                                          — {log.detail}
+                                    <div className="flex items-center justify-between gap-4">
+                                      <div>
+                                        <span className="font-semibold">
+                                          {log.event === "tab_hidden"
+                                            ? "⚠️ Pindah Tab / Minimize"
+                                            : log.event === "window_blur"
+                                            ? "⚠️ Keluar Jendela Browser"
+                                            : log.event === "split_screen"
+                                            ? "🚫 Split-Screen / Dual Window Terdeteksi"
+                                            : log.event === "fullscreen_exit"
+                                            ? "🚫 Keluar Mode Layar Penuh"
+                                            : log.event === "paste_blocked"
+                                            ? "🚫 Percobaan Paste Diblokir"
+                                            : log.event === "face_missing"
+                                            ? "👤 Kamera AI: Wajah Hilang dari Layar"
+                                            : log.event === "looking_down"
+                                            ? "📷 Kamera AI: Terdeteksi Menunduk / Menoleh"
+                                            : log.event === "phone_detected"
+                                            ? "📱 Kamera AI: Indikasi Memotret Layar / HP / >1 Wajah"
+                                            : log.event === "camera_off"
+                                            ? "🎥 Kamera AI: Kamera Mati / Tertutup"
+                                            : log.event === "tab_returned"
+                                            ? "↩️ Kembali ke Halaman Soal"
+                                            : log.event === "quiz_started"
+                                            ? "▶️ Mulai Mengerjakan"
+                                            : "✅ Mengumpulkan Jawaban"}
                                         </span>
-                                      )}
+                                        {log.detail && (
+                                          <span className="ml-2 text-slate-500">
+                                            — {log.detail}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                                        {new Date(log.timestamp).toLocaleTimeString("id-ID")}
+                                      </span>
                                     </div>
-                                    <span className="font-mono text-[11px] text-slate-500 shrink-0">
-                                      {new Date(log.timestamp).toLocaleTimeString("id-ID")}
-                                    </span>
+                                    {(log.webcam_snapshot || log.screen_snapshot) && (
+                                      <div className="flex flex-wrap gap-2 pt-1">
+                                        {log.webcam_snapshot && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setLightboxImg({
+                                                src: log.webcam_snapshot!,
+                                                caption: `Foto Kamera — ${log.detail || log.event} (${new Date(
+                                                  log.timestamp
+                                                ).toLocaleTimeString("id-ID")})`,
+                                              })
+                                            }
+                                            className="group relative rounded-lg overflow-hidden border border-red-200 bg-slate-900 cursor-pointer"
+                                            title="Klik untuk memperbesar foto kamera"
+                                          >
+                                            <img
+                                              src={log.webcam_snapshot}
+                                              alt="Bukti Kamera"
+                                              className="w-28 h-20 object-cover group-hover:opacity-90"
+                                            />
+                                            <span className="absolute bottom-0 inset-x-0 bg-black/70 text-white text-[9px] px-1 py-0.5 text-center">
+                                              Foto Kamera
+                                            </span>
+                                          </button>
+                                        )}
+                                        {log.screen_snapshot && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setLightboxImg({
+                                                src: log.screen_snapshot!,
+                                                caption: `Screenshot Layar — ${log.detail || log.event} (${new Date(
+                                                  log.timestamp
+                                                ).toLocaleTimeString("id-ID")})`,
+                                              })
+                                            }
+                                            className="group relative rounded-lg overflow-hidden border border-indigo-200 bg-slate-900 cursor-pointer"
+                                            title="Klik untuk memperbesar screenshot layar"
+                                          >
+                                            <img
+                                              src={log.screen_snapshot}
+                                              alt="Bukti Screenshot Layar"
+                                              className="w-36 h-20 object-cover group-hover:opacity-90"
+                                            />
+                                            <span className="absolute bottom-0 inset-x-0 bg-indigo-900/80 text-white text-[9px] px-1 py-0.5 text-center">
+                                              Screenshot Layar
+                                            </span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -1207,6 +1269,77 @@ export default function AssessmentResultsClient({
                     </div>
                   )}
 
+                  {/* GALERI BUKTI KAMERA & SCREENSHOT PELANGGARAN PRAKTIKUM */}
+                  {Array.isArray(lab.activity_logs) &&
+                    lab.activity_logs.some((l) => l.webcam_snapshot || l.screen_snapshot) && (
+                      <div className="rounded-xl border border-red-200 bg-red-50/50 p-3 space-y-2">
+                        <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
+                          <Camera className="w-3.5 h-3.5" />
+                          Bukti Kamera &amp; Screenshot Pelanggaran (
+                          {
+                            lab.activity_logs.filter(
+                              (l) => l.webcam_snapshot || l.screen_snapshot
+                            ).length
+                          }
+                          )
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {lab.activity_logs
+                            .filter((l) => l.webcam_snapshot || l.screen_snapshot)
+                            .map((lg, idxLg) => (
+                              <div key={idxLg} className="flex gap-1.5">
+                                {lg.webcam_snapshot && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImg({
+                                        src: lg.webcam_snapshot!,
+                                        caption: `Foto Kamera — ${lg.detail || lg.event} (${new Date(
+                                          lg.timestamp
+                                        ).toLocaleTimeString("id-ID")})`,
+                                      })
+                                    }
+                                    className="relative rounded-lg overflow-hidden border border-red-300 cursor-pointer"
+                                  >
+                                    <img
+                                      src={lg.webcam_snapshot}
+                                      alt="Kamera"
+                                      className="w-24 h-16 object-cover"
+                                    />
+                                    <span className="absolute bottom-0 inset-x-0 bg-black/70 text-white text-[9px] px-1 text-center truncate">
+                                      {lg.event}
+                                    </span>
+                                  </button>
+                                )}
+                                {lg.screen_snapshot && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImg({
+                                        src: lg.screen_snapshot!,
+                                        caption: `Screenshot Layar — ${lg.detail || lg.event} (${new Date(
+                                          lg.timestamp
+                                        ).toLocaleTimeString("id-ID")})`,
+                                      })
+                                    }
+                                    className="relative rounded-lg overflow-hidden border border-indigo-300 cursor-pointer"
+                                  >
+                                    <img
+                                      src={lg.screen_snapshot}
+                                      alt="Layar"
+                                      className="w-28 h-16 object-cover"
+                                    />
+                                    <span className="absolute bottom-0 inset-x-0 bg-indigo-900/80 text-white text-[9px] px-1 text-center">
+                                      Layar
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -1372,6 +1505,36 @@ export default function AssessmentResultsClient({
               );
             })
           )}
+        </div>
+      )}
+      {/* LIGHTBOX MODAL UNTUK MEMPERBESAR FOTO KAMERA / SCREENSHOT LAYAR */}
+      {lightboxImg && (
+        <div
+          onClick={() => setLightboxImg(null)}
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-3">
+              <p className="text-xs font-semibold truncate">{lightboxImg.caption}</p>
+              <button
+                type="button"
+                onClick={() => setLightboxImg(null)}
+                className="p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-100 flex justify-center">
+              <img
+                src={lightboxImg.src}
+                alt={lightboxImg.caption}
+                className="max-h-[75vh] rounded-xl border border-slate-300 shadow-md object-contain"
+              />
+            </div>
+          </div>
         </div>
       )}
     </div>
