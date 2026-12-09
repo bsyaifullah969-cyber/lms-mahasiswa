@@ -7,6 +7,7 @@ import {
   captureLmsPageScreenshot,
 } from "@/lib/proctorMedia";
 import { loadYoloV8, detectObjectsYoloV8 } from "@/lib/yoloDetector";
+import { extractFaceEmbedding, computeFaceSimilarity } from "@/lib/faceVerify";
 import {
   Camera,
   CameraOff,
@@ -19,12 +20,14 @@ import {
 
 export type ProctorEvent =
   | "face_missing"
+  | "face_mismatch"
   | "looking_down"
   | "phone_detected"
   | "camera_off";
 
 interface Props {
   active: boolean;
+  referenceEmbedding?: number[] | null;
   onCameraReadyChange?: (ready: boolean, errorMsg?: string) => void;
   onViolation?: (
     event: ProctorEvent,
@@ -111,6 +114,7 @@ function extractHeadPoseDegrees(matrixData: number[]): { yaw: number; pitch: num
  */
 export default function CameraProctorWidget({
   active,
+  referenceEmbedding,
   onCameraReadyChange,
   onViolation,
   compact = true,
@@ -123,6 +127,7 @@ export default function CameraProctorWidget({
   const [aiStatus, setAiStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const [faceVisible, setFaceVisible] = useState<boolean>(true);
+  const [matchScore, setMatchScore] = useState<number | null>(null);
   const [poseLabel, setPoseLabel] = useState<string>("");
   const [alertState, setAlertState] = useState<{
     type: ProctorEvent | null;
@@ -131,6 +136,7 @@ export default function CameraProctorWidget({
 
   const countersRef = useRef({
     faceMissing: 0,
+    faceMismatch: 0,
     turnedOrDown: 0,
     objectHeld: 0,
     cameraCovered: 0,
@@ -394,7 +400,38 @@ export default function CameraProctorWidget({
         }
 
         countersRef.current.turnedOrDown = 0;
-        setAlertState({ type: null, text: "Wajah Terdeteksi · Aman" });
+
+        // 4. Parameter: VERIFIKASI IDENTITAS WAJAH TERHADAP DATA TRAINING FOTO MAHASISWA
+        if (referenceEmbedding && referenceEmbedding.length >= 10) {
+          const liveEmb = extractFaceEmbedding(faces[0]);
+          if (liveEmb) {
+            const sim = computeFaceSimilarity(referenceEmbedding, liveEmb);
+            setMatchScore(sim);
+            if (sim < 70) {
+              countersRef.current.faceMismatch += 1;
+              if (countersRef.current.faceMismatch >= 3) {
+                await triggerViolation(
+                  "face_mismatch",
+                  `Wajah tidak cocok dengan data training foto profil mahasiswa (kemiripan ${sim}%) — indikasi orang lain / joki!`,
+                  `Wajah Tidak Cocok (${sim}%)!`
+                );
+              } else {
+                setAlertState({ type: "face_mismatch", text: `Memverifikasi wajah (${sim}%)...` });
+              }
+              return;
+            } else {
+              countersRef.current.faceMismatch = 0;
+            }
+          }
+        }
+
+        setAlertState({
+          type: null,
+          text:
+            matchScore !== null
+              ? `Wajah Cocok (${matchScore}%) · Aman`
+              : "Wajah Terdeteksi · Aman",
+        });
       } catch {
         // ignore transient frame errors
       }
@@ -404,7 +441,7 @@ export default function CameraProctorWidget({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [active, cameraReady, aiStatus]);
+  }, [active, cameraReady, aiStatus, referenceEmbedding, matchScore]);
 
   if (!compact) {
     return (

@@ -1529,6 +1529,7 @@ export default function NetworkSimulatorClient({
             <CameraProctorWidget
               active={false}
               compact={false}
+              referenceEmbedding={profile.face_embedding}
               onCameraReadyChange={(ready) => setCameraReady(ready)}
             />
           )}
@@ -1832,6 +1833,7 @@ export default function NetworkSimulatorClient({
         <CameraProctorWidget
           active={true}
           compact={true}
+          referenceEmbedding={profile.face_embedding}
           onViolation={(
             event: ProctorEvent,
             detail: string,

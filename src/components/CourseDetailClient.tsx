@@ -45,6 +45,8 @@ import {
   Pencil,
   Save,
   X,
+  Camera,
+  CameraOff,
 } from "lucide-react";
 
 interface Props {
@@ -132,6 +134,7 @@ export default function CourseDetailClient({
   const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
+  const [togglingCameraId, setTogglingCameraId] = useState<string | null>(null);
 
   // Modal Edit Waktu Pengerjaan (Quiz & Praktikum)
   const [editingTimeAsmt, setEditingTimeAsmt] = useState<Assessment | null>(null);
@@ -331,6 +334,29 @@ export default function CourseDetailClient({
     setAssessments((prev) =>
       prev.map((item) =>
         item.id === a.id ? { ...item, is_published: nextPublished } : item
+      )
+    );
+    router.refresh();
+  }
+
+  async function handleToggleCamera(a: Assessment) {
+    const nextCamera = a.require_camera === false ? true : false;
+    setTogglingCameraId(a.id);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ require_camera: nextCamera })
+      .eq("id", a.id);
+    setTogglingCameraId(null);
+
+    if (error) {
+      alert("Gagal mengubah pengaturan kamera: " + error.message);
+      return;
+    }
+
+    setAssessments((prev) =>
+      prev.map((item) =>
+        item.id === a.id ? { ...item, require_camera: nextCamera } : item
       )
     );
     router.refresh();
@@ -1443,15 +1469,41 @@ export default function CourseDetailClient({
                         {(a.type === "quiz" ||
                           a.type === "network_lab" ||
                           a.type === "diagram_lab") && (
-                          <button
-                            type="button"
-                            onClick={() => openEditTimeModal(a)}
-                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-semibold cursor-pointer"
-                            title="Edit waktu & pengaturan"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                            Edit Waktu
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCamera(a)}
+                              disabled={togglingCameraId === a.id}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                                a.require_camera !== false
+                                  ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200"
+                                  : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+                              }`}
+                              title={
+                                a.require_camera !== false
+                                  ? "Klik untuk menonaktifkan wajib kamera"
+                                  : "Klik untuk mengaktifkan wajib kamera AI"
+                              }
+                            >
+                              {togglingCameraId === a.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : a.require_camera !== false ? (
+                                <Camera className="w-3.5 h-3.5" />
+                              ) : (
+                                <CameraOff className="w-3.5 h-3.5" />
+                              )}
+                              {a.require_camera !== false ? "Kamera: ON" : "Kamera: OFF"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditTimeModal(a)}
+                              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-semibold cursor-pointer"
+                              title="Edit waktu & pengaturan"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Edit Waktu
+                            </button>
+                          </>
                         )}
                         <button
                           onClick={() => handleDeleteAssessment(a.id)}

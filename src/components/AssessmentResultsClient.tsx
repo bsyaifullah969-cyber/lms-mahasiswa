@@ -747,6 +747,7 @@ export default function AssessmentResultsClient({
                                   log.event === "fullscreen_exit" ||
                                   log.event === "paste_blocked" ||
                                   log.event === "face_missing" ||
+                                  log.event === "face_mismatch" ||
                                   log.event === "looking_down" ||
                                   log.event === "phone_detected" ||
                                   log.event === "camera_off";
@@ -774,6 +775,8 @@ export default function AssessmentResultsClient({
                                             ? "🚫 Percobaan Paste Diblokir"
                                             : log.event === "face_missing"
                                             ? "👤 Kamera AI: Wajah Hilang dari Layar"
+                                            : log.event === "face_mismatch"
+                                            ? "🚨 Kamera AI: Wajah Tidak Cocok dengan Foto Profil (Indikasi Joki)"
                                             : log.event === "looking_down"
                                             ? "📷 Kamera AI: Terdeteksi Menunduk / Menoleh"
                                             : log.event === "phone_detected"

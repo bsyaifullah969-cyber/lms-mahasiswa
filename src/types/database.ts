@@ -18,6 +18,8 @@ export interface Profile {
   prodi: string | null;
   kelas: string | null;
   angkatan?: string | null;
+  face_photo_url?: string | null;
+  face_embedding?: number[] | null;
   role: UserRole;
   is_active: boolean;
   created_at: string;
@@ -257,6 +259,7 @@ export interface ActivityLogEntry {
     | "fullscreen_exit"
     | "paste_blocked"
     | "face_missing"
+    | "face_mismatch"
     | "looking_down"
     | "phone_detected"
     | "camera_off"

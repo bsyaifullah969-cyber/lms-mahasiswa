@@ -23,6 +23,7 @@ import {
   Pencil,
   Save,
   Loader2,
+  Camera,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -124,6 +125,12 @@ export default function AppShell({
       label: "Kelola Pengguna",
       icon: Users,
       roles: ["super_admin"],
+    },
+    {
+      href: "/face-profile",
+      label: "Foto Wajah Ujian",
+      icon: Camera,
+      roles: ["mahasiswa", "dosen", "super_admin"],
     },
     {
       href: "/settings",
