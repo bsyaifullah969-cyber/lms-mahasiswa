@@ -79,6 +79,9 @@ export default function QuizTakerClient({
   const shouldShuffle = assessment.shuffle_questions !== false;
   const requireCamera = assessment.require_camera !== false;
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
+  const [cameraStatusLabel, setCameraStatusLabel] = useState<string>(
+    requireCamera ? "Mempersiapkan Kamera & Data Training..." : ""
+  );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
 
@@ -1095,7 +1098,10 @@ export default function QuizTakerClient({
               compact={false}
               referenceEmbedding={profile.face_embedding}
               referenceSamples={profile.face_training_samples}
-              onCameraReadyChange={(ready) => setCameraReady(ready)}
+              onCameraReadyChange={(ready, statusMsg) => {
+                setCameraReady(ready);
+                setCameraStatusLabel(statusMsg || "");
+              }}
             />
           )}
 
@@ -1124,13 +1130,15 @@ export default function QuizTakerClient({
             disabled={starting || (requireCamera && !cameraReady)}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
-            {starting ? (
+            {starting || (requireCamera && !cameraReady) ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            {requireCamera && !cameraReady
-              ? "Aktifkan Kamera Terlebih Dahulu untuk Memulai"
+            {starting
+              ? "Memulai Ujian..."
+              : requireCamera && !cameraReady
+              ? cameraStatusLabel || "Memproses Data Training Wajah..."
               : "Masuk Layar Penuh & Mulai Mengerjakan"}
           </button>
         </div>

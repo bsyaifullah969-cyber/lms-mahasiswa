@@ -12,6 +12,7 @@ import {
   Loader2,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 
 const MAX_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -30,6 +31,36 @@ export default function StudentFacePhotoClient({ profile }: { profile: Profile }
     text: string;
   } | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  async function handleDeletePhoto() {
+    if (!confirm("Hapus foto profile Anda? Jika tidak ada foto profile, sistem akan menggunakan 3 sudut kamera pra-ujian sebagai data training.")) {
+      return;
+    }
+    setDeleting(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch("/api/student/face-photo", { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg({ type: "error", text: data.error || "Gagal menghapus foto profile." });
+      } else {
+        setPhotoUrl(null);
+        setHasTrainingData(false);
+        setSelectedFile(null);
+        setPreviewUrl(null);
+        setStatusMsg({
+          type: "success",
+          text: "Foto profile berhasil dihapus. Anda dapat mengunggah foto baru kapan saja.",
+        });
+        router.refresh();
+      }
+    } catch {
+      setStatusMsg({ type: "error", text: "Terjadi kesalahan jaringan saat menghapus foto." });
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -127,28 +158,29 @@ export default function StudentFacePhotoClient({ profile }: { profile: Profile }
       <div>
         <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
           <Camera className="w-6 h-6 text-indigo-600" />
-          Foto Wajah Ujian (Data Training AI)
+          Foto Profile
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Unggah foto wajah Anda (maksimal <strong>2 MB</strong>). Foto ini digunakan sebagai
-          data training verifikasi wajah AI saat Anda mengerjakan Quiz maupun Praktikum.
+          Unggah, ubah, atau hapus foto profile Anda (maksimal <strong>2 MB</strong>). Foto ini
+          digunakan bersama pengambilan 3 sudut kamera pra-ujian sebagai data training verifikasi
+          wajah saat ujian.
         </p>
       </div>
 
-      {/* Status Data Training Saat Ini */}
+      {/* Status Foto Profile Saat Ini */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row items-center gap-5">
         <div className="w-28 h-28 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
           {photoUrl ? (
             <img
               src={photoUrl}
-              alt="Foto Referensi Wajah"
+              alt="Foto Profile"
               className="w-full h-full object-cover"
             />
           ) : (
             <Camera className="w-10 h-10 text-slate-300" />
           )}
         </div>
-        <div className="space-y-1.5 text-center sm:text-left">
+        <div className="flex-1 space-y-2 text-center sm:text-left">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
             <h2 className="font-bold text-slate-900">{profile.full_name}</h2>
             {profile.nim && (
@@ -157,17 +189,34 @@ export default function StudentFacePhotoClient({ profile }: { profile: Profile }
               </span>
             )}
           </div>
-          {hasTrainingData ? (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
-              <ShieldCheck className="w-4 h-4" />
-              Data Training Wajah 3D Aktif
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
-              <AlertCircle className="w-4 h-4" />
-              Belum Ada Foto Wajah Referensi
-            </span>
-          )}
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+            {hasTrainingData ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+                <ShieldCheck className="w-4 h-4" />
+                Foto Profile &amp; Data Training Aktif
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold">
+                <AlertCircle className="w-4 h-4" />
+                Belum Upload Foto Profile
+              </span>
+            )}
+            {photoUrl && (
+              <button
+                type="button"
+                onClick={handleDeletePhoto}
+                disabled={deleting || processing}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {deleting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                Hapus Foto
+              </button>
+            )}
+          </div>
           <p className="text-xs text-slate-500">
             Pastikan wajah menghadap lurus ke depan, pencahayaan terang, tidak menggunakan masker,
             dan hanya terdapat 1 wajah pada foto.
@@ -175,14 +224,14 @@ export default function StudentFacePhotoClient({ profile }: { profile: Profile }
         </div>
       </div>
 
-      {/* Form Upload Foto (Maks 2 MB) */}
+      {/* Form Upload / Ubah Foto (Maks 2 MB) */}
       <form
         onSubmit={handleUploadAndTrain}
         className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4"
       >
         <h3 className="font-semibold text-slate-900 flex items-center gap-2 text-sm">
           <Sparkles className="w-4 h-4 text-indigo-600" />
-          {photoUrl ? "Perbarui Foto Wajah Referensi" : "Upload Foto Wajah Referensi"}
+          {photoUrl ? "Ubah Foto Profile" : "Upload Foto Profile"}
         </h3>
 
         <div className="border-2 border-dashed border-slate-300 rounded-xl p-5 text-center space-y-3">

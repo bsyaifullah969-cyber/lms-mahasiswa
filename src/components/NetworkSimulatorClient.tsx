@@ -118,6 +118,9 @@ export default function NetworkSimulatorClient({
   const enforceFullscreen = mode === "student" && !submitted;
   const requireCamera = mode === "student" && !submitted && assessment.require_camera !== false;
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
+  const [cameraStatusLabel, setCameraStatusLabel] = useState<string>(
+    requireCamera ? "Mempersiapkan Kamera & Data Training..." : ""
+  );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
 
@@ -1537,7 +1540,10 @@ export default function NetworkSimulatorClient({
               compact={false}
               referenceEmbedding={profile.face_embedding}
               referenceSamples={profile.face_training_samples}
-              onCameraReadyChange={(ready) => setCameraReady(ready)}
+              onCameraReadyChange={(ready, statusMsg) => {
+                setCameraReady(ready);
+                setCameraStatusLabel(statusMsg || "");
+              }}
             />
           )}
 
@@ -1547,9 +1553,13 @@ export default function NetworkSimulatorClient({
             onClick={handleStartLab}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
-            <Maximize2 className="w-4 h-4" />
+            {requireCamera && !cameraReady ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Maximize2 className="w-4 h-4" />
+            )}
             {requireCamera && !cameraReady
-              ? "Aktifkan Kamera Terlebih Dahulu untuk Memulai"
+              ? cameraStatusLabel || "Memproses Data Training Wajah..."
               : "Masuk Layar Penuh & Mulai Praktikum"}
           </button>
         </div>

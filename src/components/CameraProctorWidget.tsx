@@ -151,7 +151,6 @@ export default function CameraProctorWidget({
   const [calibFeedback, setCalibFeedback] = useState<string>(
     "Hadapkan wajah lurus ke depan kamera..."
   );
-  const [calibPhotoMatch, setCalibPhotoMatch] = useState<number | null>(null);
   const [calibLiveYaw, setCalibLiveYaw] = useState<number>(0);
   const calibVectorsRef = useRef<{
     front: number[] | null;
@@ -159,6 +158,7 @@ export default function CameraProctorWidget({
     right: number[] | null;
     firstSideSign: number;
   }>({ front: null, left: null, right: null, firstSideSign: 0 });
+  const savingTrainRef = useRef(false);
   const verifyBusyRef = useRef(false);
 
   const [faceVisible, setFaceVisible] = useState<boolean>(true);
@@ -246,10 +246,10 @@ export default function CameraProctorWidget({
     setCameraReady(false);
     setCameraError("Kamera dinonaktifkan oleh Anda. Aktifkan kembali untuk memulai ujian.");
     calibVectorsRef.current = { front: null, left: null, right: null, firstSideSign: 0 };
+    savingTrainRef.current = false;
     setCalibStep("front");
-    setCalibPhotoMatch(null);
-    setCalibFeedback("Aktifkan kamera untuk memulai kalibrasi wajah...");
-    onReadyRef.current?.(false, "Kamera dinonaktifkan.");
+    setCalibFeedback("Aktifkan kamera untuk mengambil data training wajah...");
+    onReadyRef.current?.(false, "Aktifkan Kamera Terlebih Dahulu untuk Memulai");
   }
 
   // 1. Inisialisasi Kamera otomatis saat mount
@@ -315,9 +315,79 @@ export default function CameraProctorWidget({
     };
   }, []);
 
-  // 2b. Loop Kalibrasi Training Wajah Pra-Ujian (Depan -> Kiri -> Kanan -> Backend /api/proctor/face-train)
+  // Helper simpan data training ke backend (di luar cleanup useEffect agar tidak pernah ter-cancel!)
+  async function saveTrainingSamplesToBackend(
+    front: number[],
+    left: number[],
+    right: number[]
+  ) {
+    if (savingTrainRef.current) return;
+    savingTrainRef.current = true;
+    setCalibStep("saving");
+    setCalibFeedback("Menyimpan data training 3 sudut ke backend...");
+    onReadyRef.current?.(false, "Menyimpan Data Training Wajah...");
+
+    try {
+      const resp = await fetch("/api/proctor/face-train", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ front, left, right }),
+      });
+      const data = await resp.json();
+      sessionTrainedSamples = data.trainingSamples || {
+        uploaded: referenceEmbedding || null,
+        front,
+        left,
+        right,
+      };
+      setCalibStep("done");
+      setCalibFeedback(
+        data.message || "Data training wajah siap! Deteksi aktif saat ujian dimulai."
+      );
+      onReadyRef.current?.(true, "");
+    } catch {
+      sessionTrainedSamples = {
+        uploaded: referenceEmbedding || null,
+        front,
+        left,
+        right,
+      };
+      setCalibStep("done");
+      setCalibFeedback("Data training 3 sudut siap! Deteksi aktif saat ujian dimulai.");
+      onReadyRef.current?.(true, "");
+    } finally {
+      savingTrainRef.current = false;
+    }
+  }
+
+  // Beri tahu parent status loading tombol Mulai saat memuat AI / mengambil data training
   useEffect(() => {
-    if (compact || !cameraReady || aiStatus !== "ready" || calibStep === "done" || calibStep === "saving") {
+    if (compact) return;
+    if (!cameraReady) {
+      onReadyRef.current?.(false, "Aktifkan Kamera Terlebih Dahulu untuk Memulai");
+    } else if (aiStatus === "loading") {
+      onReadyRef.current?.(false, "Memuat Model AI Pengawas...");
+    } else if (calibStep === "front") {
+      onReadyRef.current?.(false, "Pengambilan Data Training (1/3: Hadap Depan)...");
+    } else if (calibStep === "left") {
+      onReadyRef.current?.(false, "Pengambilan Data Training (2/3: Toleh Kiri)...");
+    } else if (calibStep === "right") {
+      onReadyRef.current?.(false, "Pengambilan Data Training (3/3: Toleh Kanan)...");
+    } else if (calibStep === "saving") {
+      onReadyRef.current?.(false, "Menyimpan Data Training Wajah...");
+    }
+  }, [compact, cameraReady, aiStatus, calibStep]);
+
+  // 2b. Loop Pengambilan Data Training Wajah Pra-Ujian (Depan -> Kiri -> Kanan)
+  // Tanpa deteksi kemiripan di sini — hanya pengambilan 3 sudut untuk data training backend.
+  useEffect(() => {
+    if (
+      compact ||
+      !cameraReady ||
+      aiStatus !== "ready" ||
+      calibStep === "done" ||
+      calibStep === "saving"
+    ) {
       return;
     }
 
@@ -325,7 +395,7 @@ export default function CameraProctorWidget({
     let lastTs = 0;
 
     const interval = setInterval(async () => {
-      if (cancelled) return;
+      if (cancelled || savingTrainRef.current) return;
       const video = videoRef.current;
       if (!video || video.readyState < 2 || video.videoWidth === 0) return;
 
@@ -376,49 +446,12 @@ export default function CameraProctorWidget({
 
           if (oppSide && calibVectorsRef.current.front && calibVectorsRef.current.left) {
             calibVectorsRef.current.right = emb;
-            setCalibStep("saving");
-            setCalibFeedback("Menyimpan data training 3 sudut + foto profil ke backend...");
-
-            try {
-              const resp = await fetch("/api/proctor/face-train", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  front: calibVectorsRef.current.front,
-                  left: calibVectorsRef.current.left,
-                  right: calibVectorsRef.current.right,
-                }),
-              });
-              const data = await resp.json();
-              if (!cancelled) {
-                sessionTrainedSamples = data.trainingSamples || {
-                  uploaded: referenceEmbedding || null,
-                  front: calibVectorsRef.current.front,
-                  left: calibVectorsRef.current.left,
-                  right: calibVectorsRef.current.right,
-                };
-                if (typeof data.photoMatchScore === "number") {
-                  setCalibPhotoMatch(data.photoMatchScore);
-                }
-                setCalibStep("done");
-                setCalibFeedback(
-                  data.message || "Data training wajah 3 sudut + foto profil siap!"
-                );
-                onReadyRef.current?.(true);
-              }
-            } catch {
-              if (!cancelled) {
-                sessionTrainedSamples = {
-                  uploaded: referenceEmbedding || null,
-                  front: calibVectorsRef.current.front,
-                  left: calibVectorsRef.current.left,
-                  right: calibVectorsRef.current.right,
-                };
-                setCalibStep("done");
-                setCalibFeedback("Kalibrasi 3 sudut selesai! Siap memulai ujian.");
-                onReadyRef.current?.(true);
-              }
-            }
+            clearInterval(interval);
+            void saveTrainingSamplesToBackend(
+              calibVectorsRef.current.front,
+              calibVectorsRef.current.left,
+              emb
+            );
           } else {
             setCalibFeedback("Tolehkan wajah ke arah berlawanan (KANAN → hingga >14°)");
           }
@@ -432,7 +465,8 @@ export default function CameraProctorWidget({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [compact, cameraReady, aiStatus, calibStep, referenceEmbedding]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compact, cameraReady, aiStatus, calibStep]);
 
   // Jika model AI gagal dimuat (fallback), tetap izinkan mulai setelah kamera aktif
   useEffect(() => {
@@ -824,10 +858,7 @@ export default function CameraProctorWidget({
             {calibStep === "done" && (
               <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>
-                  {calibFeedback}
-                  {calibPhotoMatch !== null && calibPhotoMatch < 70 && " (Perhatian: perbedaan pencahayaan/pose dengan foto profil)"}
-                </span>
+                <span>{calibFeedback}</span>
               </div>
             )}
           </div>

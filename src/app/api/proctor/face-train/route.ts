@@ -1,10 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import {
-  computeEmbeddingSimilarity,
-  type FaceTrainingSamples,
-} from "@/lib/faceMath";
+import { type FaceTrainingSamples } from "@/lib/faceMath";
 
 /**
  * Backend API: Menyimpan data training wajah multi-sudut (Depan, Kiri, Kanan)
@@ -59,10 +56,8 @@ export async function POST(request: Request) {
         ? (prof.face_embedding as number[])
         : null;
 
-    const photoMatchScore = uploadedVec
-      ? computeEmbeddingSimilarity(uploadedVec, front)
-      : null;
-
+    // Bangun dataset training gabungan (foto profile jika ada + 3 sudut pra-ujian: depan, kiri, kanan).
+    // Tidak melakukan deteksi kemiripan di tahap ini — deteksi kemiripan baru dijalankan saat ujian dimulai.
     const trainingSamples: FaceTrainingSamples = {
       uploaded: uploadedVec,
       front,
@@ -86,11 +81,10 @@ export async function POST(request: Request) {
     return NextResponse.json({
       ok: true,
       hasUploadedPhoto: !!uploadedVec,
-      photoMatchScore,
       trainingSamples,
       message: uploadedVec
-        ? `Training 3 sudut + foto profil berhasil (kemiripan foto: ${photoMatchScore}%).`
-        : "Training 3 sudut (depan, kiri, kanan) berhasil disimpan di backend.",
+        ? "Data training siap (Foto Profile + 3 sudut pra-ujian). Verifikasi aktif saat ujian dimulai."
+        : "Data training siap (3 sudut pra-ujian). Verifikasi aktif saat ujian dimulai.",
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Server error";

@@ -108,10 +108,69 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({
-      message: "Foto wajah berhasil diunggah & data training wajah 3D tersimpan!",
+      message: "Foto profile berhasil diunggah & data training wajah 3D tersimpan!",
       face_photo_url: facePhotoUrl,
       face_embedding: embedding,
     });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Terjadi kesalahan server.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE() {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const admin = createAdminClient();
+    const { data: prof } = await admin
+      .from("profiles")
+      .select("face_photo_url, face_training_samples")
+      .eq("id", user.id)
+      .single();
+
+    // Hapus file lama di storage bucket face-photos jika ada
+    if (prof?.face_photo_url) {
+      const marker = "/face-photos/";
+      const idx = prof.face_photo_url.indexOf(marker);
+      if (idx !== -1) {
+        const pathInBucket = decodeURIComponent(
+          prof.face_photo_url.slice(idx + marker.length)
+        );
+        await admin.storage.from("face-photos").remove([pathInBucket]).catch(() => {});
+      }
+    }
+
+    // Kosongkan face_photo_url, face_embedding, serta field uploaded pada face_training_samples
+    const existingSamples =
+      prof?.face_training_samples && typeof prof.face_training_samples === "object"
+        ? { ...(prof.face_training_samples as Record<string, unknown>), uploaded: null }
+        : null;
+
+    const { error: updErr } = await admin
+      .from("profiles")
+      .update({
+        face_photo_url: null,
+        face_embedding: null,
+        face_training_samples: existingSamples,
+      })
+      .eq("id", user.id);
+
+    if (updErr) {
+      return NextResponse.json(
+        { error: "Gagal menghapus foto profile: " + updErr.message },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ message: "Foto profile berhasil dihapus." });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan server.";
     return NextResponse.json({ error: message }, { status: 500 });

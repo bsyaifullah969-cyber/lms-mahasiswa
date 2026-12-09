@@ -58,6 +58,9 @@ export default function DiagramLabClient({
     mode === "student" && !submitted && assessment.require_camera !== false;
 
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
+  const [cameraStatusLabel, setCameraStatusLabel] = useState<string>(
+    requireCamera ? "Mempersiapkan Kamera & Data Training..." : ""
+  );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
   const [started, setStarted] = useState<boolean>(mode !== "student" || submitted);
@@ -258,7 +261,10 @@ export default function DiagramLabClient({
               compact={false}
               referenceEmbedding={profile.face_embedding}
               referenceSamples={profile.face_training_samples}
-              onCameraReadyChange={(ready) => setCameraReady(ready)}
+              onCameraReadyChange={(ready, statusMsg) => {
+                setCameraReady(ready);
+                setCameraStatusLabel(statusMsg || "");
+              }}
             />
           )}
 
@@ -268,9 +274,13 @@ export default function DiagramLabClient({
             onClick={() => setStarted(true)}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
-            <Maximize2 className="w-4 h-4" />
+            {requireCamera && !cameraReady ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Maximize2 className="w-4 h-4" />
+            )}
             {requireCamera && !cameraReady
-              ? "Aktifkan Kamera Terlebih Dahulu untuk Memulai"
+              ? cameraStatusLabel || "Memproses Data Training Wajah..."
               : "Mulai Praktikum Diagram"}
           </button>
         </div>

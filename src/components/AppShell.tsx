@@ -128,7 +128,7 @@ export default function AppShell({
     },
     {
       href: "/face-profile",
-      label: "Foto Wajah Ujian",
+      label: "Foto Profile",
       icon: Camera,
       roles: ["mahasiswa", "dosen", "super_admin"],
     },
@@ -260,8 +260,16 @@ export default function AppShell({
         <div className="p-3 border-t border-slate-200 space-y-3">
           {!sidebarCollapsed && (
             <div className="flex items-start gap-2.5">
-              <div className="w-9 h-9 rounded-full bg-slate-200 flex items-center justify-center text-sm font-bold text-slate-700 shrink-0">
-                {profile.full_name.charAt(0).toUpperCase()}
+              <div className="w-9 h-9 rounded-full bg-slate-200 overflow-hidden flex items-center justify-center text-sm font-bold text-slate-700 shrink-0">
+                {profile.face_photo_url ? (
+                  <img
+                    src={profile.face_photo_url}
+                    alt={profile.full_name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  profile.full_name.charAt(0).toUpperCase()
+                )}
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-slate-900 truncate">
