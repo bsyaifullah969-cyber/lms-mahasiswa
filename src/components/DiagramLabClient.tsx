@@ -5,7 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import DiagramEditorCanvas, { EMPTY_DIAGRAM } from "@/components/DiagramEditorCanvas";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
-import { stopAllProctorStreams } from "@/lib/proctorMedia";
+import { sendProctorEvidenceToBackend, stopAllProctorStreams } from "@/lib/proctorMedia";
 import type {
   ActivityLogEntry,
   Assessment,
@@ -204,8 +204,16 @@ export default function DiagramLabClient({
       setActivityLogs(nextLogs);
       setToast(`⚠️ Peringatan Pengawas AI: ${detail}`);
       setTimeout(() => setToast(null), 4500);
+      sendProctorEvidenceToBackend({
+        targetType: "lab",
+        assessmentId: assessment.id,
+        event,
+        detail,
+        webcam_snapshot: snapshots?.webcam_snapshot,
+        screen_snapshot: snapshots?.screen_snapshot,
+      });
     },
-    []
+    [assessment.id]
   );
 
   const mins = Math.floor(secondsLeft / 60);

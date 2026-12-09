@@ -9,7 +9,11 @@ import {
   generateAiExplanation,
 } from "@/lib/aiDetector";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
-import { captureScreenSnapshot, stopAllProctorStreams } from "@/lib/proctorMedia";
+import {
+  captureLmsPageScreenshot,
+  sendProctorEvidenceToBackend,
+  stopAllProctorStreams,
+} from "@/lib/proctorMedia";
 import DiagramEditorCanvas, { parseDiagramJson } from "@/components/DiagramEditorCanvas";
 import EmbeddedCiscoSim, { parseTopologyJson } from "@/components/EmbeddedCiscoSim";
 import type {
@@ -210,9 +214,20 @@ export default function QuizTakerClient({
         event: eventType,
         timestamp: new Date().toISOString(),
         detail,
-        screen_snapshot: captureScreenSnapshot(),
       };
       const nextLogs = [...logsRef.current, entry];
+      // Ambil screenshot halaman LMS di latar belakang lewat backend
+      captureLmsPageScreenshot().then((screenShot) => {
+        if (screenShot && attemptIdRef.current) {
+          sendProctorEvidenceToBackend({
+            targetType: "quiz",
+            attemptId: attemptIdRef.current,
+            event: eventType,
+            detail,
+            screen_snapshot: screenShot,
+          });
+        }
+      });
 
       switchCountRef.current = nextCount;
       logsRef.current = nextLogs;
@@ -409,6 +424,16 @@ export default function QuizTakerClient({
       setActivityLogs(nextLogs);
       setWarningBanner(`Peringatan Pengawas Kamera AI! ${detail} (${nextCount}x)`);
       syncLogsToDb(nextCount, awaySecondsRef.current, nextLogs);
+      if (attemptIdRef.current) {
+        sendProctorEvidenceToBackend({
+          targetType: "quiz",
+          attemptId: attemptIdRef.current,
+          event,
+          detail,
+          webcam_snapshot: snapshots?.webcam_snapshot,
+          screen_snapshot: snapshots?.screen_snapshot,
+        });
+      }
     },
     [syncLogsToDb]
   );

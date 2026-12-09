@@ -3,19 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ensureCameraStream,
-  getActiveScreenStream,
-  requestScreenCaptureStream,
   captureWebcamSnapshot,
-  captureScreenSnapshot,
+  captureLmsPageScreenshot,
 } from "@/lib/proctorMedia";
 import {
   Camera,
   CameraOff,
   AlertTriangle,
   ShieldCheck,
-  Monitor,
   UserCheck,
   UserX,
+  Loader2,
 } from "lucide-react";
 
 export type ProctorEvent =
@@ -24,17 +22,9 @@ export type ProctorEvent =
   | "phone_detected"
   | "camera_off";
 
-export interface ProctorViolationPayload {
-  event: ProctorEvent;
-  detail: string;
-  webcam_snapshot?: string;
-  screen_snapshot?: string;
-}
-
 interface Props {
   active: boolean;
   onCameraReadyChange?: (ready: boolean, errorMsg?: string) => void;
-  onScreenReadyChange?: (ready: boolean) => void;
   onViolation?: (
     event: ProctorEvent,
     detail: string,
@@ -43,105 +33,178 @@ interface Props {
   compact?: boolean;
 }
 
-interface DetectedFaceBox {
-  boundingBox: { x: number; y: number; width: number; height: number };
+// Singleton MediaPipe AI models (dimuat sekali saja di browser agar cepat & hemat memori)
+let faceLandmarkerPromise: Promise<import("@mediapipe/tasks-vision").FaceLandmarker> | null =
+  null;
+let objectDetectorPromise: Promise<import("@mediapipe/tasks-vision").ObjectDetector> | null =
+  null;
+
+const WASM_ROOT =
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm";
+
+async function loadFaceLandmarker() {
+  if (!faceLandmarkerPromise) {
+    faceLandmarkerPromise = (async () => {
+      const vision = await import("@mediapipe/tasks-vision");
+      const fileset = await vision.FilesetResolver.forVisionTasks(WASM_ROOT);
+      return vision.FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+          delegate: "GPU",
+        },
+        runningMode: "VIDEO",
+        numFaces: 3,
+        outputFacialTransformationMatrixes: true,
+        minFaceDetectionConfidence: 0.45,
+        minFacePresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      }).catch(async () => {
+        // Fallback ke CPU jika WebGL/GPU tidak tersedia
+        return vision.FaceLandmarker.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+            delegate: "CPU",
+          },
+          runningMode: "VIDEO",
+          numFaces: 3,
+          outputFacialTransformationMatrixes: true,
+          minFaceDetectionConfidence: 0.45,
+          minFacePresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
+        });
+      });
+    })();
+  }
+  return faceLandmarkerPromise;
 }
 
-type FaceDetectorCtor = new (opts?: { fastMode?: boolean; maxDetectedFaces?: number }) => {
-  detect: (source: HTMLVideoElement | HTMLCanvasElement) => Promise<DetectedFaceBox[]>;
+async function loadObjectDetector() {
+  if (!objectDetectorPromise) {
+    objectDetectorPromise = (async () => {
+      const vision = await import("@mediapipe/tasks-vision");
+      const fileset = await vision.FilesetResolver.forVisionTasks(WASM_ROOT);
+      return vision.ObjectDetector.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
+          delegate: "CPU",
+        },
+        runningMode: "VIDEO",
+        scoreThreshold: 0.32,
+        maxResults: 6,
+      });
+    })();
+  }
+  return objectDetectorPromise;
+}
+
+// Daftar objek mencurigakan yang dideteksi AI ObjectDetector (COCO labels)
+const SUSPICIOUS_OBJECTS: Record<string, string> = {
+  "cell phone": "HP / Smartphone",
+  book: "Buku / Catatan",
+  laptop: "Laptop Tambahan",
+  remote: "Perangkat Elektronik",
+  tv: "Layar / Monitor Tambahan",
+  tablet: "Tablet",
 };
 
 /**
- * Widget Pengawasan Kamera AI & Screenshot Sistem Real-Time:
- * Parameter Deteksi Aktif:
- * 1. WAJAH HARUS TETAP DI LAYAR (face_missing): jika wajah hilang/keluar frame > 1.4 dtk.
- * 2. MENUNDUK / MENOLEH (looking_down): jika posisi wajah turun > 8% atau menoleh jauh ke kiri/kanan > 16%.
- * 3. MEMOTRET LAYAR / HP / >1 WAJAH (phone_detected): kilatan/pantulan layar HP, objek menutupi wajah, atau >1 wajah terdeteksi.
- * 4. KAMERA MATI / TERTUTUP (camera_off): stream berhenti atau lensa gelap/tertutup.
- * 5. SCREENSHOT SISTEM OTOMATIS: mengambil foto kamera + screenshot layar sistem saat pelanggaran terjadi agar dapat dilihat dosen.
+ * Hitung sudut 3D kepala (Yaw = menoleh kiri/kanan, Pitch = menunduk/mendongak)
+ * dari 4x4 Facial Transformation Matrix milik MediaPipe FaceLandmarker.
+ */
+function extractHeadPoseDegrees(matrixData: number[]): { yaw: number; pitch: number } {
+  // Column-major 4x4 matrix from MediaPipe:
+  // R = [m0 m4 m8; m1 m5 m9; m2 m6 m10]
+  const r20 = matrixData[2];
+  const r21 = matrixData[6];
+  const r22 = matrixData[10];
+
+  const yawRad = Math.atan2(-r20, Math.sqrt(r21 * r21 + r22 * r22));
+  const pitchRad = Math.atan2(r21, r22);
+
+  return {
+    yaw: Math.round((yawRad * 180) / Math.PI),
+    pitch: Math.round((pitchRad * 180) / Math.PI),
+  };
+}
+
+/**
+ * Widget Pengawasan Kamera AI Real-Time berbasis Google MediaPipe Vision:
+ * 1. FaceLandmarker 3D (478 titik):
+ *    - Deteksi akurat Wajah Ada / Hilang (kebal terhadap warna tembok!)
+ *    - Deteksi Wajah Menoleh Kiri / Kanan (Yaw > 20°)
+ *    - Deteksi Wajah Menunduk (Pitch > 15°)
+ *    - Deteksi > 1 Wajah di depan kamera
+ * 2. ObjectDetector (EfficientDet-Lite0):
+ *    - Deteksi memegang HP (cell phone), Buku (book), Laptop/Layar lain, dll.
+ * 3. Screenshot otomatis di latar belakang (html2canvas-pro) tanpa meminta izin ke mahasiswa.
  */
 export default function CameraProctorWidget({
   active,
   onCameraReadyChange,
-  onScreenReadyChange,
   onViolation,
   compact = true,
 }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const prevLumaRef = useRef<Float32Array | null>(null);
+  const darkCheckCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [screenReady, setScreenReady] = useState<boolean>(() => !!getActiveScreenStream());
-  const [screenError, setScreenError] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const [faceVisible, setFaceVisible] = useState<boolean>(true);
+  const [poseLabel, setPoseLabel] = useState<string>("");
   const [alertState, setAlertState] = useState<{
     type: ProctorEvent | null;
     text: string;
-  }>({ type: null, text: "Wajah Terdeteksi · Aman" });
-
-  // Kalibrasi baseline wajah normal menghadap layar
-  const baselineRef = useRef<{
-    samples: number;
-    avgX: number;
-    avgY: number;
-    avgSkin: number;
-    avgBright: number;
-    avgDark: number;
-  }>({ samples: 0, avgX: 0.5, avgY: 0.45, avgSkin: 140, avgBright: 0.04, avgDark: 0.08 });
+  }>({ type: null, text: "Memuat AI Pengawas..." });
 
   const countersRef = useRef({
     faceMissing: 0,
-    lookingDown: 0,
-    phoneGlare: 0,
+    turnedOrDown: 0,
+    objectHeld: 0,
     cameraCovered: 0,
+    tick: 0,
     lastViolationAt: {} as Record<string, number>,
   });
 
   const onReadyRef = useRef(onCameraReadyChange);
-  const onScreenRef = useRef(onScreenReadyChange);
   const onViolationRef = useRef(onViolation);
   useEffect(() => {
     onReadyRef.current = onCameraReadyChange;
   }, [onCameraReadyChange]);
   useEffect(() => {
-    onScreenRef.current = onScreenReadyChange;
-  }, [onScreenReadyChange]);
-  useEffect(() => {
     onViolationRef.current = onViolation;
   }, [onViolation]);
 
-  // 1. Inisialisasi Kamera (memakai shared stream agar tidak putus saat klik Mulai)
+  // 1. Inisialisasi Kamera
   useEffect(() => {
     let cancelled = false;
-
     async function initCam() {
       try {
         const stream = await ensureCameraStream();
         if (cancelled) return;
-
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => {});
         }
-
         const track = stream.getVideoTracks()[0];
         if (track) {
-          track.onended = () => {
+          track.onended = async () => {
             setCameraReady(false);
             setCameraError("Kamera dimatikan / terputus!");
             setAlertState({ type: "camera_off", text: "Kamera Dimatikan!" });
             onReadyRef.current?.(false, "Kamera dimatikan saat ujian.");
+            const screen_snapshot = await captureLmsPageScreenshot();
             onViolationRef.current?.(
               "camera_off",
               "Kamera dimatikan atau terputus di tengah pengerjaan.",
-              { screen_snapshot: captureScreenSnapshot() }
+              { screen_snapshot }
             );
           };
         }
-
         setCameraError(null);
         setCameraReady(true);
         onReadyRef.current?.(true);
@@ -158,61 +221,40 @@ export default function CameraProctorWidget({
         onReadyRef.current?.(false, msg);
       }
     }
-
     initCam();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Pantau status stream screenshot layar sistem
+  // 2. Preload MediaPipe AI Models
   useEffect(() => {
-    const s = getActiveScreenStream();
-    if (s) {
-      setScreenReady(true);
-      onScreenRef.current?.(true);
-      const track = s.getVideoTracks()[0];
-      if (track) {
-        track.onended = () => {
-          setScreenReady(false);
-          onScreenRef.current?.(false);
-        };
-      }
-    }
+    let cancelled = false;
+    Promise.all([loadFaceLandmarker(), loadObjectDetector()])
+      .then(() => {
+        if (!cancelled) {
+          setAiStatus("ready");
+          setAlertState({ type: null, text: "AI Pengawas Aktif" });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAiStatus("error");
+          setAlertState({ type: null, text: "Kamera Aktif (Mode Standar)" });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  async function handleEnableScreenCapture() {
-    setScreenError(null);
-    try {
-      const stream = await requestScreenCaptureStream();
-      setScreenReady(true);
-      onScreenRef.current?.(true);
-      const track = stream.getVideoTracks()[0];
-      if (track) {
-        track.onended = () => {
-          setScreenReady(false);
-          onScreenRef.current?.(false);
-        };
-      }
-    } catch {
-      setScreenError(
-        "Izin screenshot layar belum diberikan. Klik tombol di atas lalu pilih 'Entire Screen' / layar Anda."
-      );
-      setScreenReady(false);
-      onScreenRef.current?.(false);
-    }
-  }
-
-  // 2. Loop Analisis Kamera AI Real-Time setiap 700ms
+  // 3. Loop Deteksi AI Real-Time setiap 650ms (berjalan saat ujian aktif)
   useEffect(() => {
-    if (!active || !cameraReady) return;
+    if (!active || !cameraReady || aiStatus !== "ready") return;
+    let cancelled = false;
+    let lastTimestamp = 0;
 
-    const win = window as unknown as { FaceDetector?: FaceDetectorCtor };
-    const faceDetector = win.FaceDetector
-      ? new win.FaceDetector({ fastMode: true, maxDetectedFaces: 3 })
-      : null;
-
-    const triggerViolation = (
+    const triggerViolation = async (
       event: ProctorEvent,
       detail: string,
       shortText: string,
@@ -224,210 +266,190 @@ export default function CameraProctorWidget({
       if (now - last >= cooldownMs) {
         countersRef.current.lastViolationAt[event] = now;
         const webcam_snapshot = captureWebcamSnapshot(videoRef.current);
-        const screen_snapshot = captureScreenSnapshot();
-        onViolationRef.current?.(event, detail, {
-          webcam_snapshot,
-          screen_snapshot,
-        });
+        const screen_snapshot = await captureLmsPageScreenshot();
+        if (!cancelled) {
+          onViolationRef.current?.(event, detail, {
+            webcam_snapshot,
+            screen_snapshot,
+          });
+        }
       }
     };
 
     const interval = setInterval(async () => {
+      if (cancelled) return;
       const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2) return;
+      if (!video || video.readyState < 2 || video.videoWidth === 0) return;
 
-      const W = 80;
-      const H = 60;
-      canvas.width = W;
-      canvas.height = H;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return;
+      const nowMs = Math.max(performance.now(), lastTimestamp + 1);
+      lastTimestamp = nowMs;
+      countersRef.current.tick += 1;
 
-      ctx.drawImage(video, 0, 0, W, H);
-      const img = ctx.getImageData(0, 0, W, H).data;
-
-      let sumLuma = 0;
-      let sumLumaSq = 0;
-      let brightPixels = 0;
-      let darkCenterPixels = 0;
-      let skinPixels = 0;
-      let skinXSum = 0;
-      let skinYSum = 0;
-      let motionPixels = 0;
-
-      const totalPixels = W * H;
-      const currLuma = new Float32Array(totalPixels);
-      const prevLuma = prevLumaRef.current;
-
-      for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-          const pIdx = y * W + x;
-          const idx = pIdx * 4;
-          const r = img[idx];
-          const g = img[idx + 1];
-          const b = img[idx + 2];
-
-          const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-          currLuma[pIdx] = luma;
-          sumLuma += luma;
-          sumLumaSq += luma * luma;
-
-          if (prevLuma && Math.abs(luma - prevLuma[pIdx]) > 32) {
-            motionPixels++;
+      // A. Cek apakah kamera tertutup/gelap total
+      const darkCanvas = darkCheckCanvasRef.current;
+      if (darkCanvas) {
+        darkCanvas.width = 32;
+        darkCanvas.height = 24;
+        const dctx = darkCanvas.getContext("2d", { willReadFrequently: true });
+        if (dctx) {
+          dctx.drawImage(video, 0, 0, 32, 24);
+          const data = dctx.getImageData(0, 0, 32, 24).data;
+          let sum = 0;
+          let sumSq = 0;
+          const total = 32 * 24;
+          for (let i = 0; i < data.length; i += 4) {
+            const l = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+            sum += l;
+            sumSq += l * l;
           }
-
-          if (luma > 232) brightPixels++;
-
-          if (luma < 42 && x > W * 0.18 && x < W * 0.82 && y > H * 0.12 && y < H * 0.88) {
-            darkCenterPixels++;
-          }
-
-          // YCbCr skin detector
-          const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-          const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-          if (r > 60 && g > 30 && b > 18 && cb >= 75 && cb <= 130 && cr >= 131 && cr <= 176) {
-            skinPixels++;
-            skinXSum += x / W;
-            skinYSum += y / H;
-          }
-        }
-      }
-      prevLumaRef.current = currLuma;
-
-      const meanLuma = sumLuma / totalPixels;
-      const variance = sumLumaSq / totalPixels - meanLuma * meanLuma;
-      const brightRatio = brightPixels / totalPixels;
-      const darkCenterRatio = darkCenterPixels / (W * 0.64 * H * 0.76);
-      const motionRatio = motionPixels / totalPixels;
-
-      let faceCount = 0;
-      let faceCenterX = skinPixels >= 45 ? skinXSum / skinPixels : -1;
-      let faceCenterY = skinPixels >= 45 ? skinYSum / skinPixels : -1;
-      let usedFaceApi = false;
-
-      if (faceDetector) {
-        try {
-          const faces = await faceDetector.detect(video);
-          usedFaceApi = true;
-          faceCount = faces.length;
-          if (faces.length > 0 && video.videoWidth > 0 && video.videoHeight > 0) {
-            const box = faces[0].boundingBox;
-            faceCenterX = (box.x + box.width / 2) / video.videoWidth;
-            faceCenterY = (box.y + box.height / 2) / video.videoHeight;
+          const mean = sum / total;
+          const variance = sumSq / total - mean * mean;
+          if (variance < 18 || mean < 15) {
+            setFaceVisible(false);
+            countersRef.current.cameraCovered += 1;
+            if (countersRef.current.cameraCovered >= 2) {
+              await triggerViolation(
+                "camera_off",
+                "Lensa kamera terdeteksi tertutup atau terlalu gelap.",
+                "Kamera Tertutup!"
+              );
+            }
+            return;
           } else {
-            faceCenterX = -1;
-            faceCenterY = -1;
+            countersRef.current.cameraCovered = 0;
           }
-        } catch {
-          usedFaceApi = false;
         }
-      } else {
-        faceCount = skinPixels >= 55 ? 1 : 0;
       }
 
-      // PARAMETER 1: Kamera Tertutup / Gelap Total
-      if (variance < 22 || meanLuma < 18) {
-        setFaceVisible(false);
-        countersRef.current.cameraCovered += 1;
-        if (countersRef.current.cameraCovered >= 2) {
-          triggerViolation(
-            "camera_off",
-            "Lensa kamera terdeteksi tertutup atau terlalu gelap.",
-            "Kamera Tertutup!"
-          );
+      try {
+        const [faceLandmarker, objectDetector] = await Promise.all([
+          loadFaceLandmarker(),
+          loadObjectDetector(),
+        ]);
+        if (cancelled) return;
+
+        // B. DETEKSI OBJEK (HP, Buku, Laptop Tambahan, >1 Orang) setiap 2 tick (~1.3 detik)
+        if (countersRef.current.tick % 2 === 0) {
+          const objRes = objectDetector.detectForVideo(video, nowMs);
+          const detections = objRes.detections || [];
+          const personCount = detections.filter((d) =>
+            d.categories.some((c) => c.categoryName === "person" && c.score >= 0.45)
+          ).length;
+
+          let foundSuspicious: { label: string; score: number } | null = null;
+          for (const det of detections) {
+            for (const cat of det.categories) {
+              const mapped = SUSPICIOUS_OBJECTS[cat.categoryName.toLowerCase()];
+              if (mapped && cat.score >= 0.34) {
+                foundSuspicious = { label: mapped, score: Math.round(cat.score * 100) };
+                break;
+              }
+            }
+            if (foundSuspicious) break;
+          }
+
+          if (foundSuspicious) {
+            countersRef.current.objectHeld += 1;
+            await triggerViolation(
+              "phone_detected",
+              `Terdeteksi memegang/menggunakan ${foundSuspicious.label} di depan kamera (akurasi AI ${foundSuspicious.score}%).`,
+              `Terdeteksi ${foundSuspicious.label}!`
+            );
+            return;
+          } else if (personCount > 1) {
+            await triggerViolation(
+              "phone_detected",
+              `Terdeteksi ${personCount} orang di depan kamera (indikasi dibantu orang lain).`,
+              `Terdeteksi ${personCount} Orang!`
+            );
+            return;
+          } else {
+            countersRef.current.objectHeld = 0;
+          }
         }
-        return;
-      } else {
-        countersRef.current.cameraCovered = 0;
-      }
 
-      // Kalibrasi 3 frame pertama (wajah wajib terlihat)
-      const base = baselineRef.current;
-      if (base.samples < 3 && faceCenterY > 0) {
-        const n = base.samples + 1;
-        base.avgX = (base.avgX * base.samples + faceCenterX) / n;
-        base.avgY = (base.avgY * base.samples + faceCenterY) / n;
-        base.avgSkin = (base.avgSkin * base.samples + skinPixels) / n;
-        base.avgBright = (base.avgBright * base.samples + brightRatio) / n;
-        base.avgDark = (base.avgDark * base.samples + darkCenterRatio) / n;
-        base.samples = n;
-        setFaceVisible(true);
-        setAlertState({ type: null, text: "Wajah Terdeteksi · Aman" });
-        return;
-      }
+        // C. DETEKSI WAJAH 3D (Wajah Ada/Hilang, >1 Wajah, Menoleh Kiri/Kanan, Menunduk)
+        const faceRes = faceLandmarker.detectForVideo(video, nowMs + 1);
+        const faces = faceRes.faceLandmarks || [];
 
-      // PARAMETER 2: >1 Wajah atau Indikasi Memotret Layar / HP di Depan Kamera
-      const multiFace = usedFaceApi && faceCount > 1;
-      const glareSpike = brightRatio - base.avgBright > 0.09 && brightRatio > 0.13;
-      const phoneOcclusion =
-        (darkCenterRatio - base.avgDark > 0.2 || motionRatio > 0.22) &&
-        (faceCount === 0 || skinPixels < base.avgSkin * 0.62);
-
-      if (multiFace || glareSpike || phoneOcclusion) {
-        countersRef.current.phoneGlare += 1;
-        if (countersRef.current.phoneGlare >= 2) {
-          triggerViolation(
-            "phone_detected",
-            multiFace
-              ? `Terdeteksi ${faceCount} wajah di depan kamera (indikasi dibantu orang lain).`
-              : glareSpike
-              ? "Terindikasi memotret layar / pantulan cahaya layar HP di depan kamera."
-              : "Terindikasi mengangkat perangkat lain (HP/buku) yang menutupi area wajah.",
-            multiFace ? `Terdeteksi ${faceCount} Wajah!` : "Indikasi HP / Memotret!"
-          );
+        // 1. Parameter: WAJAH HARUS TETAP ADA DI LAYAR
+        if (faces.length === 0) {
+          setFaceVisible(false);
+          setPoseLabel("No Face");
+          countersRef.current.faceMissing += 1;
+          if (countersRef.current.faceMissing >= 2) {
+            await triggerViolation(
+              "face_missing",
+              "Wajah tidak terdeteksi di kamera! Parameter ujian mewajibkan wajah tetap terlihat di layar.",
+              "Wajah Hilang dari Layar!"
+            );
+          } else {
+            setAlertState({ type: "face_missing", text: "Wajah Tidak Terlihat..." });
+          }
           return;
         }
-      } else {
-        countersRef.current.phoneGlare = 0;
-      }
 
-      // PARAMETER 3: WAJAH HARUS TETAP ADA DI LAYAR (face_missing)
-      const noFace =
-        (usedFaceApi && faceCount === 0) ||
-        (!usedFaceApi && skinPixels < Math.max(45, base.avgSkin * 0.42));
-
-      if (noFace) {
-        setFaceVisible(false);
-        countersRef.current.faceMissing += 1;
-        if (countersRef.current.faceMissing >= 2) {
-          triggerViolation(
-            "face_missing",
-            "Wajah tidak terdeteksi di layar! Parameter ujian mewajibkan wajah tetap terlihat di kamera.",
-            "Wajah Hilang dari Layar!"
-          );
-          return;
-        }
-      } else {
         setFaceVisible(true);
         countersRef.current.faceMissing = 0;
-      }
 
-      // PARAMETER 4: MENUNDUK / MENOLEH JAUH (looking_down)
-      const shiftedDown = faceCenterY > 0 && faceCenterY - base.avgY > 0.085;
-      const lowZone = faceCenterY > 0.63;
-      const turnedAway = faceCenterX > 0 && Math.abs(faceCenterX - base.avgX) > 0.16;
-
-      if (shiftedDown || lowZone || turnedAway) {
-        countersRef.current.lookingDown += 1;
-        if (countersRef.current.lookingDown >= 2) {
-          triggerViolation(
-            "looking_down",
-            turnedAway
-              ? "Terdeteksi menoleh / mengalihkan pandangan ke samping layar."
-              : "Terdeteksi menunduk (posisi wajah turun dari layar, indikasi melihat catatan/HP).",
-            turnedAway ? "Terdeteksi Menoleh!" : "Terdeteksi Menunduk!"
+        // 2. Parameter: >1 Wajah
+        if (faces.length > 1) {
+          setPoseLabel(`${faces.length} Wajah`);
+          await triggerViolation(
+            "phone_detected",
+            `Terdeteksi ${faces.length} wajah di layar kamera!`,
+            `Terdeteksi ${faces.length} Wajah!`
           );
           return;
         }
-      } else {
-        countersRef.current.lookingDown = 0;
-        setAlertState({ type: null, text: "Wajah Terdeteksi · Aman" });
-      }
-    }, 700);
 
-    return () => clearInterval(interval);
-  }, [active, cameraReady]);
+        // 3. Parameter: Wajah Menoleh (Yaw) & Menunduk (Pitch) dari Matrix 3D
+        const mat = faceRes.facialTransformationMatrixes?.[0]?.data;
+        if (mat && mat.length >= 16) {
+          const { yaw, pitch } = extractHeadPoseDegrees(mat);
+          setPoseLabel(`Yaw ${yaw}° · Pitch ${pitch}°`);
+
+          const lookingSideways = Math.abs(yaw) >= 20;
+          const lookingDown = pitch >= 15;
+          const lookingUpFar = pitch <= -24;
+
+          if (lookingSideways || lookingDown || lookingUpFar) {
+            countersRef.current.turnedOrDown += 1;
+            const reasonShort = lookingSideways
+              ? yaw > 0
+                ? "Menoleh ke Kanan!"
+                : "Menoleh ke Kiri!"
+              : lookingDown
+              ? "Terdeteksi Menunduk!"
+              : "Pandangan Keluar Layar!";
+
+            if (countersRef.current.turnedOrDown >= 2) {
+              const reasonDetail = lookingSideways
+                ? `Wajah terdeteksi menoleh ke ${yaw > 0 ? "kanan" : "kiri"} (${Math.abs(yaw)}°) meninggalkan layar.`
+                : lookingDown
+                ? `Mahasiswa terdeteksi menunduk (${pitch}°, indikasi melihat HP/catatan).`
+                : `Pandangan wajah mendongak keluar dari layar (${pitch}°).`;
+
+              await triggerViolation("looking_down", reasonDetail, reasonShort);
+            } else {
+              setAlertState({ type: "looking_down", text: reasonShort });
+            }
+            return;
+          }
+        }
+
+        countersRef.current.turnedOrDown = 0;
+        setAlertState({ type: null, text: "Wajah Terdeteksi · Aman" });
+      } catch {
+        // ignore transient frame errors
+      }
+    }, 650);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [active, cameraReady, aiStatus]);
 
   if (!compact) {
     return (
@@ -439,7 +461,7 @@ export default function CameraProctorWidget({
             ) : (
               <CameraOff className="w-4 h-4 text-red-600" />
             )}
-            Verifikasi Kamera AI &amp; Izin Screenshot Layar Sistem
+            Verifikasi Kamera Pengawas AI (Wajib Aktif)
           </p>
           <div className="flex items-center gap-1.5">
             <span
@@ -452,13 +474,18 @@ export default function CameraProctorWidget({
               {cameraReady ? "Kamera ON" : "Kamera OFF"}
             </span>
             <span
-              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                screenReady
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                aiStatus === "ready"
                   ? "bg-indigo-100 text-indigo-700"
                   : "bg-amber-100 text-amber-800"
               }`}
             >
-              {screenReady ? "Screenshot Aktif" : "Izin Layar Opsional/Disarankan"}
+              {aiStatus === "loading" && <Loader2 className="w-3 h-3 animate-spin" />}
+              {aiStatus === "ready"
+                ? "AI Wajah & Objek Siap"
+                : aiStatus === "loading"
+                ? "Memuat Model AI..."
+                : "Mode Standar"}
             </span>
           </div>
         </div>
@@ -481,50 +508,28 @@ export default function CameraProctorWidget({
           )}
         </div>
 
-        {/* Tombol Perizinan Screenshot Layar Sistem */}
-        <div className="flex flex-col items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleEnableScreenCapture}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
-              screenReady
-                ? "bg-emerald-50 border border-emerald-300 text-emerald-800"
-                : "bg-indigo-600 hover:bg-indigo-700 text-white"
-            }`}
-          >
-            <Monitor className="w-4 h-4" />
-            {screenReady
-              ? "Izin Screenshot Layar Sistem Aktif ✓"
-              : "Izinkan Screenshot Layar Sistem (Bukti untuk Dosen)"}
-          </button>
-          {screenError && (
-            <p className="text-[11px] text-amber-700 text-center">{screenError}</p>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-slate-600 pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[10px] text-slate-600">
           <div className="bg-white rounded-lg border border-slate-200 px-2 py-1.5 text-center font-semibold">
             👤 Wajah Wajib di Layar
           </div>
           <div className="bg-white rounded-lg border border-slate-200 px-2 py-1.5 text-center font-semibold">
-            ⬇️ Deteksi Menunduk/Menoleh
+            ↔️ Deteksi Menoleh &amp; Menunduk
           </div>
           <div className="bg-white rounded-lg border border-slate-200 px-2 py-1.5 text-center font-semibold">
-            📱 Deteksi HP / &gt;1 Wajah
+            📱 Deteksi Memegang HP / Buku
           </div>
           <div className="bg-white rounded-lg border border-slate-200 px-2 py-1.5 text-center font-semibold">
-            📸 Auto-Screenshot ke Dosen
+            📸 Auto-Screenshot Sistem LMS
           </div>
         </div>
-        <canvas ref={canvasRef} className="hidden" />
+        <canvas ref={darkCheckCanvasRef} className="hidden" />
       </div>
     );
   }
 
-  // Floating PiP Widget selama pengerjaan dengan indikator parameter live
   return (
     <div
-      className={`fixed bottom-3 left-3 z-40 w-44 sm:w-48 rounded-2xl overflow-hidden border-2 shadow-xl bg-slate-950 transition ${
+      className={`fixed bottom-3 left-3 z-40 w-48 sm:w-52 rounded-2xl overflow-hidden border-2 shadow-xl bg-slate-950 transition ${
         alertState.type || !faceVisible
           ? "border-red-500 ring-2 ring-red-400/60"
           : "border-emerald-500/80"
@@ -538,18 +543,24 @@ export default function CameraProctorWidget({
           muted
           className="w-full h-full object-cover scale-x-[-1]"
         />
-        <div className="absolute top-1.5 left-1.5 flex items-center gap-1">
+        <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1">
           <span
             className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold ${
-              faceVisible ? "bg-emerald-600/90 text-white" : "bg-red-600/95 text-white animate-pulse"
+              faceVisible
+                ? "bg-emerald-600/90 text-white"
+                : "bg-red-600/95 text-white animate-pulse"
             }`}
           >
-            {faceVisible ? <UserCheck className="w-2.5 h-2.5" /> : <UserX className="w-2.5 h-2.5" />}
+            {faceVisible ? (
+              <UserCheck className="w-2.5 h-2.5" />
+            ) : (
+              <UserX className="w-2.5 h-2.5" />
+            )}
             {faceVisible ? "Wajah OK" : "No Face!"}
           </span>
-          {screenReady && (
-            <span className="px-1.5 py-0.5 rounded bg-indigo-600/90 text-white text-[9px] font-bold">
-              REC
+          {poseLabel && (
+            <span className="px-1.5 py-0.5 rounded bg-black/65 text-slate-200 text-[8px] font-mono">
+              {poseLabel}
             </span>
           )}
         </div>
@@ -574,7 +585,7 @@ export default function CameraProctorWidget({
         )}
         <span className="truncate">{alertState.text}</span>
       </div>
-      <canvas ref={canvasRef} className="hidden" />
+      <canvas ref={darkCheckCanvasRef} className="hidden" />
     </div>
   );
 }

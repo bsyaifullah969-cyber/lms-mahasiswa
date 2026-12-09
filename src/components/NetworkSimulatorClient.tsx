@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
-import { stopAllProctorStreams } from "@/lib/proctorMedia";
+import { sendProctorEvidenceToBackend, stopAllProctorStreams } from "@/lib/proctorMedia";
 import {
   createDefaultRouterInterfaces,
   getNodeAllIps,
@@ -1861,6 +1861,14 @@ export default function NetworkSimulatorClient({
             setActivityLogs(nextLogs);
             setStatusToast(`⚠️ Pengawas AI: ${detail}`);
             setTimeout(() => setStatusToast(null), 4500);
+            sendProctorEvidenceToBackend({
+              targetType: "lab",
+              assessmentId: assessment.id,
+              event,
+              detail,
+              webcam_snapshot: snapshots?.webcam_snapshot,
+              screen_snapshot: snapshots?.screen_snapshot,
+            });
           }}
         />
       )}
