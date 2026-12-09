@@ -1,17 +1,32 @@
 -- ============================================================
--- MIGRATION V7:
+-- MIGRATION V7 (Enum-safe):
 -- 1. Kolom angkatan pada profiles (otomatis dari 2 digit pertama NIM)
 -- 2. Tabel app_settings untuk Tahun Ajaran Aktif (Ganjil/Genap + Tahun)
 -- 3. Opsi shuffle_questions (acak soal) & require_camera (wajib kamera) pada assessments
--- 4. Tipe asesmen baru 'diagram_lab' (Praktikum Diagram Draw.io)
--- 5. Tipe soal baru 'cisco_sim' & 'diagram_sim' agar simulasi bisa masuk ke Quiz
+-- 4. Nilai enum baru 'diagram_lab' pada assessment_type
+-- 5. Nilai enum baru 'cisco_sim' & 'diagram_sim' pada question_type
 -- ============================================================
 
--- 1. Angkatan Mahasiswa pada profiles
-ALTER TABLE public.profiles
-ADD COLUMN IF NOT EXISTS angkatan TEXT;
+-- Tambah nilai enum untuk tipe asesmen & tipe soal
+ALTER TYPE public.assessment_type ADD VALUE IF NOT EXISTS 'diagram_lab';
+ALTER TYPE public.question_type ADD VALUE IF NOT EXISTS 'cisco_sim';
+ALTER TYPE public.question_type ADD VALUE IF NOT EXISTS 'diagram_sim';
 
--- Auto-isi angkatan untuk data mahasiswa yang sudah memiliki NIM (2 digit depan NIM -> 20XX)
+-- Kolom tambahan pada assessments (v5 + v7)
+ALTER TABLE public.assessments
+  ADD COLUMN IF NOT EXISTS mc_seconds INTEGER DEFAULT 60,
+  ADD COLUMN IF NOT EXISTS essay_seconds INTEGER DEFAULT 180,
+  ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS require_camera BOOLEAN NOT NULL DEFAULT true;
+
+-- Kolom tambahan pada questions (v6)
+ALTER TABLE public.questions
+  ADD COLUMN IF NOT EXISTS reference_answer TEXT;
+
+-- Kolom angkatan pada profiles (otomatis dari 2 digit pertama NIM)
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS angkatan TEXT;
+
 UPDATE public.profiles
 SET angkatan = '20' || substring(regexp_replace(nim, '[^0-9]', '', 'g') from 1 for 2)
 WHERE role = 'mahasiswa'
@@ -19,7 +34,7 @@ WHERE role = 'mahasiswa'
   AND length(regexp_replace(nim, '[^0-9]', '', 'g')) >= 2
   AND (angkatan IS NULL OR angkatan = '');
 
--- 2. Tabel Pengaturan Tahun Ajaran Aktif
+-- Tabel Pengaturan Tahun Ajaran Aktif
 CREATE TABLE IF NOT EXISTS public.app_settings (
   id TEXT PRIMARY KEY DEFAULT 'active',
   academic_year TEXT NOT NULL DEFAULT '2025/2026',
@@ -58,54 +73,3 @@ WITH CHECK (
 );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.app_settings TO authenticated, service_role;
-
--- 3. Opsi soal acak & wajib kamera pada assessments
-ALTER TABLE public.assessments
-ADD COLUMN IF NOT EXISTS shuffle_questions BOOLEAN NOT NULL DEFAULT true,
-ADD COLUMN IF NOT EXISTS require_camera BOOLEAN NOT NULL DEFAULT true;
-
--- 4. Perluas CHECK constraint assessments.type untuk mendukung 'diagram_lab'
-DO $$
-DECLARE
-  con_name TEXT;
-BEGIN
-  SELECT tc.constraint_name INTO con_name
-  FROM information_schema.table_constraints tc
-  JOIN information_schema.check_constraints cc ON tc.constraint_name = cc.constraint_name
-  WHERE tc.table_schema = 'public'
-    AND tc.table_name = 'assessments'
-    AND tc.constraint_type = 'CHECK'
-    AND cc.check_clause LIKE '%network_lab%'
-  LIMIT 1;
-
-  IF con_name IS NOT NULL THEN
-    EXECUTE format('ALTER TABLE public.assessments DROP CONSTRAINT %I', con_name);
-  END IF;
-END $$;
-
-ALTER TABLE public.assessments
-ADD CONSTRAINT assessments_type_check
-CHECK (type IN ('quiz', 'assignment', 'network_lab', 'diagram_lab'));
-
--- 5. Perluas CHECK constraint questions.type untuk mendukung 'cisco_sim' & 'diagram_sim'
-DO $$
-DECLARE
-  con_name TEXT;
-BEGIN
-  SELECT tc.constraint_name INTO con_name
-  FROM information_schema.table_constraints tc
-  JOIN information_schema.check_constraints cc ON tc.constraint_name = cc.constraint_name
-  WHERE tc.table_schema = 'public'
-    AND tc.table_name = 'questions'
-    AND tc.constraint_type = 'CHECK'
-    AND cc.check_clause LIKE '%multiple_choice%'
-  LIMIT 1;
-
-  IF con_name IS NOT NULL THEN
-    EXECUTE format('ALTER TABLE public.questions DROP CONSTRAINT %I', con_name);
-  END IF;
-END $$;
-
-ALTER TABLE public.questions
-ADD CONSTRAINT questions_type_check
-CHECK (type IN ('multiple_choice', 'essay', 'cisco_sim', 'diagram_sim'));
