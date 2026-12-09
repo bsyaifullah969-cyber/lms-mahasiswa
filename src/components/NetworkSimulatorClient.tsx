@@ -4,7 +4,11 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
-import { sendProctorEvidenceToBackend, stopAllProctorStreams } from "@/lib/proctorMedia";
+import {
+  ensureCameraStream,
+  sendProctorEvidenceToBackend,
+  stopAllProctorStreams,
+} from "@/lib/proctorMedia";
 import {
   createDefaultRouterInterfaces,
   getNodeAllIps,
@@ -114,6 +118,8 @@ export default function NetworkSimulatorClient({
   const enforceFullscreen = mode === "student" && !submitted;
   const requireCamera = mode === "student" && !submitted && assessment.require_camera !== false;
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
+  const [cameraPaused, setCameraPaused] = useState<boolean>(false);
+  const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
 
   const [started, setStarted] = useState<boolean>(!enforceFullscreen);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
@@ -337,9 +343,9 @@ export default function NetworkSimulatorClient({
     return () => clearInterval(timer);
   }, [started, submitted, mode, saveProgress]);
 
-  // COUNTDOWN TIMER PRAKTIKUM JARINGAN (hanya aktif jika dosen mengaktifkan batas waktu)
+  // COUNTDOWN TIMER PRAKTIKUM JARINGAN (hanya aktif jika dosen mengaktifkan batas waktu & kamera aktif)
   useEffect(() => {
-    if (!started || submitted || mode !== "student" || !hasTimeLimit) return;
+    if (!started || submitted || mode !== "student" || !hasTimeLimit || cameraPaused) return;
     const interval = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -351,7 +357,7 @@ export default function NetworkSimulatorClient({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [started, submitted, mode, hasTimeLimit, saveProgress]);
+  }, [started, submitted, mode, hasTimeLimit, cameraPaused, saveProgress]);
 
   // --- FULLSCREEN (KELUAR DENGAN CTRL+ESC) & ANTI SPLIT-SCREEN ---
   const setFullscreenGrace = useCallback((ms = 2500) => {
@@ -1829,12 +1835,50 @@ export default function NetworkSimulatorClient({
         </div>
       )}
 
+      {/* OVERLAY PENUTUP & PAUSE OTOMATIS KETIKA KAMERA OFF / TERTUTUP */}
+      {cameraPaused && (
+        <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-2xl p-6 text-center space-y-4 shadow-2xl border-2 border-red-500">
+            <div className="w-14 h-14 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-bold text-red-700">
+              Praktikum Tertutup &amp; Ter-Pause (Kamera OFF)
+            </h2>
+            <p className="text-sm text-slate-700">
+              {cameraPauseReason ||
+                "Kamera nonaktif atau tertutup. Lembar praktikum ditutup dan timer dijeda hingga kamera aktif kembali."}
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await ensureCameraStream();
+                  setCameraPaused(false);
+                  setCameraPauseReason("");
+                } catch {
+                  alert("Gagal mengaktifkan kamera. Pastikan izin kamera di browser aktif.");
+                }
+              }}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm cursor-pointer"
+            >
+              Aktifkan Kamera &amp; Lanjutkan Praktikum
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* KAMERA PENGAWAS AI (DETEKSI WAJAH, MENUNDUK & MEMOTRET LAYAR + SCREENSHOT) */}
       {requireCamera && started && !submitted && (
         <CameraProctorWidget
           active={true}
           compact={true}
           referenceEmbedding={profile.face_embedding}
+          referenceSamples={profile.face_training_samples}
+          onCameraLiveChange={(live, reason) => {
+            setCameraPaused(!live);
+            setCameraPauseReason(reason || "");
+          }}
           onViolation={(
             event: ProctorEvent,
             detail: string,

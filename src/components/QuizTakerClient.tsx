@@ -11,6 +11,7 @@ import {
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
 import {
   captureLmsPageScreenshot,
+  ensureCameraStream,
   sendProctorEvidenceToBackend,
   stopAllProctorStreams,
 } from "@/lib/proctorMedia";
@@ -78,6 +79,8 @@ export default function QuizTakerClient({
   const shouldShuffle = assessment.shuffle_questions !== false;
   const requireCamera = assessment.require_camera !== false;
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
+  const [cameraPaused, setCameraPaused] = useState<boolean>(false);
+  const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
 
   const getQuestionTimeLimit = useCallback(
     (q: Question | undefined) => {
@@ -781,9 +784,9 @@ export default function QuizTakerClient({
     setStarted(true);
   }
 
-  // Countdown Timer Total Ujian
+  // Countdown Timer Total Ujian (ter-pause otomatis saat kamera OFF)
   useEffect(() => {
-    if (!started || submitted) return;
+    if (!started || submitted || cameraPaused) return;
     const interval = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -795,12 +798,12 @@ export default function QuizTakerClient({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [started, submitted, handleSubmitQuiz]);
+  }, [started, submitted, cameraPaused, handleSubmitQuiz]);
 
-  // Countdown Timer per Soal (berjalan hanya untuk soal yang sedang aktif)
+  // Countdown Timer per Soal (berjalan hanya untuk soal aktif & ter-pause otomatis saat kamera OFF)
   const activeQuestionId = orderedQuestions[currentIndex]?.id;
   useEffect(() => {
-    if (!started || submitted || !activeQuestionId) return;
+    if (!started || submitted || !activeQuestionId || cameraPaused) return;
     const interval = setInterval(() => {
       setQuestionTimers((prev) => {
         const curr = prev[activeQuestionId] ?? mcSeconds;
@@ -813,7 +816,7 @@ export default function QuizTakerClient({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [started, submitted, activeQuestionId, mcSeconds, handleNextQuestion]);
+  }, [started, submitted, activeQuestionId, cameraPaused, mcSeconds, handleNextQuestion]);
 
   const currentQuestion = orderedQuestions[currentIndex];
   const currentQSeconds = currentQuestion
@@ -1144,6 +1147,39 @@ export default function QuizTakerClient({
   // Tampilan Pengerjaan Soal SATU PER SATU + PANEL NOMOR SOAL KOREKSI DI SISI KANAN
   return (
     <div className="max-w-5xl mx-auto space-y-4 relative">
+      {/* OVERLAY PENUTUP & PAUSE OTOMATIS KETIKA KAMERA OFF / TERTUTUP */}
+      {cameraPaused && (
+        <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-2xl p-6 text-center space-y-4 shadow-2xl border-2 border-red-500">
+            <div className="w-14 h-14 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-bold text-red-700">
+              Ujian Tertutup &amp; Ter-Pause (Kamera OFF)
+            </h2>
+            <p className="text-sm text-slate-700">
+              {cameraPauseReason ||
+                "Kamera terdeteksi nonaktif atau tertutup. Soal ujian disembunyikan dan timer dijeda sementara hingga kamera aktif kembali."}
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await ensureCameraStream();
+                  setCameraPaused(false);
+                  setCameraPauseReason("");
+                } catch {
+                  alert("Gagal mengaktifkan kamera. Pastikan izin kamera di browser aktif.");
+                }
+              }}
+              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              Aktifkan Kamera &amp; Lanjutkan Ujian
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* OVERLAY PEMBLOKIR SPLIT-SCREEN / KELUAR FULLSCREEN */}
       {splitScreenBlocked && (
         <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6">
@@ -1291,6 +1327,11 @@ export default function QuizTakerClient({
           active={true}
           compact={true}
           referenceEmbedding={profile.face_embedding}
+          referenceSamples={profile.face_training_samples}
+          onCameraLiveChange={(live, reason) => {
+            setCameraPaused(!live);
+            setCameraPauseReason(reason || "");
+          }}
           onViolation={handleCameraViolation}
         />
       )}

@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ensureCameraStream,
+  getActiveCameraStream,
   captureWebcamSnapshot,
   captureLmsPageScreenshot,
+  stopAllProctorStreams,
 } from "@/lib/proctorMedia";
 import { loadYoloV8, detectObjectsYoloV8 } from "@/lib/yoloDetector";
 import { extractFaceEmbedding } from "@/lib/faceVerify";
@@ -38,6 +40,7 @@ interface Props {
   referenceEmbedding?: number[] | null;
   referenceSamples?: FaceTrainingSamples | null;
   onCameraReadyChange?: (ready: boolean, errorMsg?: string) => void;
+  onCameraLiveChange?: (live: boolean, reason?: string) => void;
   onViolation?: (
     event: ProctorEvent,
     detail: string,
@@ -129,6 +132,7 @@ export default function CameraProctorWidget({
   referenceEmbedding,
   referenceSamples,
   onCameraReadyChange,
+  onCameraLiveChange,
   onViolation,
   compact = true,
 }: Props) {
@@ -136,6 +140,7 @@ export default function CameraProctorWidget({
   const darkCheckCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
+  const [cameraUserOff, setCameraUserOff] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [aiStatus, setAiStatus] = useState<"loading" | "ready" | "error">("loading");
 
@@ -175,64 +180,118 @@ export default function CameraProctorWidget({
   });
 
   const onReadyRef = useRef(onCameraReadyChange);
+  const onLiveRef = useRef(onCameraLiveChange);
   const onViolationRef = useRef(onViolation);
   useEffect(() => {
     onReadyRef.current = onCameraReadyChange;
   }, [onCameraReadyChange]);
   useEffect(() => {
+    onLiveRef.current = onCameraLiveChange;
+  }, [onCameraLiveChange]);
+  useEffect(() => {
     onViolationRef.current = onViolation;
   }, [onViolation]);
 
-  // 1. Inisialisasi Kamera
+  async function startCameraStream() {
+    setCameraUserOff(false);
+    setCameraError(null);
+    try {
+      const stream = await ensureCameraStream();
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      const track = stream.getVideoTracks()[0];
+      if (track) {
+        track.onended = async () => {
+          setCameraReady(false);
+          setCameraError("Kamera dimatikan / terputus!");
+          setAlertState({ type: "camera_off", text: "Kamera Dimatikan!" });
+          onReadyRef.current?.(false, "Kamera dimatikan saat ujian.");
+          onLiveRef.current?.(false, "Kamera dimatikan atau terputus di tengah pengerjaan.");
+          const screen_snapshot = await captureLmsPageScreenshot();
+          onViolationRef.current?.(
+            "camera_off",
+            "Kamera dimatikan atau terputus di tengah pengerjaan.",
+            { screen_snapshot }
+          );
+        };
+      }
+      setCameraError(null);
+      setCameraReady(true);
+      onLiveRef.current?.(true);
+      if (compact) {
+        onReadyRef.current?.(true);
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === "NotAllowedError"
+          ? "Izin kamera ditolak! Anda WAJIB mengaktifkan kamera untuk mengerjakan."
+          : err instanceof Error
+          ? err.message
+          : "Kamera tidak ditemukan atau sedang dipakai aplikasi lain.";
+      setCameraError(msg);
+      setCameraReady(false);
+      onReadyRef.current?.(false, msg);
+      onLiveRef.current?.(false, msg);
+    }
+  }
+
+  function handleDisableCameraBeforeStart() {
+    stopAllProctorStreams();
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraUserOff(true);
+    setCameraReady(false);
+    setCameraError("Kamera dinonaktifkan oleh Anda. Aktifkan kembali untuk memulai ujian.");
+    calibVectorsRef.current = { front: null, left: null, right: null, firstSideSign: 0 };
+    setCalibStep("front");
+    setCalibPhotoMatch(null);
+    setCalibFeedback("Aktifkan kamera untuk memulai kalibrasi wajah...");
+    onReadyRef.current?.(false, "Kamera dinonaktifkan.");
+  }
+
+  // 1. Inisialisasi Kamera otomatis saat mount
   useEffect(() => {
     let cancelled = false;
-    async function initCam() {
-      try {
-        const stream = await ensureCameraStream();
-        if (cancelled) return;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
-        }
-        const track = stream.getVideoTracks()[0];
-        if (track) {
-          track.onended = async () => {
-            setCameraReady(false);
-            setCameraError("Kamera dimatikan / terputus!");
-            setAlertState({ type: "camera_off", text: "Kamera Dimatikan!" });
-            onReadyRef.current?.(false, "Kamera dimatikan saat ujian.");
-            const screen_snapshot = await captureLmsPageScreenshot();
-            onViolationRef.current?.(
-              "camera_off",
-              "Kamera dimatikan atau terputus di tengah pengerjaan.",
-              { screen_snapshot }
-            );
-          };
-        }
-        setCameraError(null);
-        setCameraReady(true);
-        // Pada mode Pra-Mulai (!compact), tombol Mulai dibuka setelah kalibrasi Kiri & Kanan selesai
-        if (compact) {
-          onReadyRef.current?.(true);
-        }
-      } catch (err) {
-        if (cancelled) return;
-        const msg =
-          err instanceof Error && err.name === "NotAllowedError"
-            ? "Izin kamera ditolak! Anda WAJIB mengaktifkan kamera untuk mengerjakan."
-            : err instanceof Error
-            ? err.message
-            : "Kamera tidak ditemukan atau sedang dipakai aplikasi lain.";
-        setCameraError(msg);
-        setCameraReady(false);
-        onReadyRef.current?.(false, msg);
+    (async () => {
+      if (!cancelled) {
+        await startCameraStream();
       }
-    }
-    initCam();
+    })();
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compact]);
+
+  // Pantau status track kamera setiap 1 detik saat mode ujian aktif (untuk auto-pause jika kamera OFF / re-attach jika dinyalakan kembali)
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => {
+      const stream = getActiveCameraStream();
+      const track = stream?.getVideoTracks()[0];
+      const isLive = !!track && track.readyState === "live" && track.enabled;
+      if (!isLive) {
+        if (cameraReady) {
+          setCameraReady(false);
+          setAlertState({ type: "camera_off", text: "Kamera Nonaktif!" });
+          onLiveRef.current?.(false, "Kamera dimatikan / terputus. Ujian dijeda otomatis.");
+        }
+      } else {
+        if (videoRef.current && videoRef.current.srcObject !== stream) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+        if (!cameraReady) {
+          setCameraReady(true);
+          onLiveRef.current?.(true);
+        }
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [active, cameraReady]);
 
   // 2. Preload MediaPipe FaceLandmarker 3D + YOLOv8n ONNX
   const yoloBusyRef = useRef(false);
@@ -443,6 +502,10 @@ export default function CameraProctorWidget({
             setFaceVisible(false);
             countersRef.current.cameraCovered += 1;
             if (countersRef.current.cameraCovered >= 2) {
+              onLiveRef.current?.(
+                false,
+                "Lensa kamera terdeteksi tertutup atau terlalu gelap. Buka kamera untuk melanjutkan ujian."
+              );
               await triggerViolation(
                 "camera_off",
                 "Lensa kamera terdeteksi tertutup atau terlalu gelap.",
@@ -451,6 +514,9 @@ export default function CameraProctorWidget({
             }
             return;
           } else {
+            if (countersRef.current.cameraCovered >= 2) {
+              onLiveRef.current?.(true);
+            }
             countersRef.current.cameraCovered = 0;
           }
         }
@@ -644,7 +710,32 @@ export default function CameraProctorWidget({
             )}
             Verifikasi Kamera Pengawas AI (Wajib Aktif)
           </p>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (cameraReady) {
+                  handleDisableCameraBeforeStart();
+                } else {
+                  startCameraStream();
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                cameraReady
+                  ? "bg-red-50 hover:bg-red-100 text-red-700 border border-red-200"
+                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
+              }`}
+            >
+              {cameraReady ? (
+                <>
+                  <CameraOff className="w-3.5 h-3.5" /> Nonaktifkan Kamera
+                </>
+              ) : (
+                <>
+                  <Camera className="w-3.5 h-3.5" /> Aktifkan Kamera
+                </>
+              )}
+            </button>
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                 cameraReady
@@ -652,7 +743,7 @@ export default function CameraProctorWidget({
                   : "bg-red-100 text-red-700"
               }`}
             >
-              {cameraReady ? "Kamera ON" : "Kamera OFF"}
+              {cameraReady ? "Kamera ON" : cameraUserOff ? "Kamera Dimatikan" : "Kamera OFF"}
             </span>
             <span
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
