@@ -6,6 +6,7 @@ import {
   captureWebcamSnapshot,
   captureLmsPageScreenshot,
 } from "@/lib/proctorMedia";
+import { loadYoloV8, detectObjectsYoloV8 } from "@/lib/yoloDetector";
 import {
   Camera,
   CameraOff,
@@ -33,10 +34,8 @@ interface Props {
   compact?: boolean;
 }
 
-// Singleton MediaPipe AI models (dimuat sekali saja di browser agar cepat & hemat memori)
+// Singleton MediaPipe FaceLandmarker 3D (dimuat sekali saja di browser)
 let faceLandmarkerPromise: Promise<import("@mediapipe/tasks-vision").FaceLandmarker> | null =
-  null;
-let objectDetectorPromise: Promise<import("@mediapipe/tasks-vision").ObjectDetector> | null =
   null;
 
 const WASM_ROOT =
@@ -60,7 +59,6 @@ async function loadFaceLandmarker() {
         minFacePresenceConfidence: 0.45,
         minTrackingConfidence: 0.45,
       }).catch(async () => {
-        // Fallback ke CPU jika WebGL/GPU tidak tersedia
         return vision.FaceLandmarker.createFromOptions(fileset, {
           baseOptions: {
             modelAssetPath:
@@ -79,36 +77,6 @@ async function loadFaceLandmarker() {
   }
   return faceLandmarkerPromise;
 }
-
-async function loadObjectDetector() {
-  if (!objectDetectorPromise) {
-    objectDetectorPromise = (async () => {
-      const vision = await import("@mediapipe/tasks-vision");
-      const fileset = await vision.FilesetResolver.forVisionTasks(WASM_ROOT);
-      return vision.ObjectDetector.createFromOptions(fileset, {
-        baseOptions: {
-          modelAssetPath:
-            "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite",
-          delegate: "CPU",
-        },
-        runningMode: "VIDEO",
-        scoreThreshold: 0.32,
-        maxResults: 6,
-      });
-    })();
-  }
-  return objectDetectorPromise;
-}
-
-// Daftar objek mencurigakan yang dideteksi AI ObjectDetector (COCO labels)
-const SUSPICIOUS_OBJECTS: Record<string, string> = {
-  "cell phone": "HP / Smartphone",
-  book: "Buku / Catatan",
-  laptop: "Laptop Tambahan",
-  remote: "Perangkat Elektronik",
-  tv: "Layar / Monitor Tambahan",
-  tablet: "Tablet",
-};
 
 /**
  * Hitung sudut 3D kepala (Yaw = menoleh kiri/kanan, Pitch = menunduk/mendongak)
@@ -227,14 +195,15 @@ export default function CameraProctorWidget({
     };
   }, []);
 
-  // 2. Preload MediaPipe AI Models
+  // 2. Preload MediaPipe FaceLandmarker 3D + YOLOv8n ONNX
+  const yoloBusyRef = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    Promise.all([loadFaceLandmarker(), loadObjectDetector()])
+    Promise.all([loadFaceLandmarker(), loadYoloV8()])
       .then(() => {
         if (!cancelled) {
           setAiStatus("ready");
-          setAlertState({ type: null, text: "AI Pengawas Aktif" });
+          setAlertState({ type: null, text: "AI 3D + YOLOv8n Aktif" });
         }
       })
       .catch(() => {
@@ -322,50 +291,36 @@ export default function CameraProctorWidget({
       }
 
       try {
-        const [faceLandmarker, objectDetector] = await Promise.all([
-          loadFaceLandmarker(),
-          loadObjectDetector(),
-        ]);
+        const faceLandmarker = await loadFaceLandmarker();
         if (cancelled) return;
 
-        // B. DETEKSI OBJEK (HP, Buku, Laptop Tambahan, >1 Orang) setiap 2 tick (~1.3 detik)
-        if (countersRef.current.tick % 2 === 0) {
-          const objRes = objectDetector.detectForVideo(video, nowMs);
-          const detections = objRes.detections || [];
-          const personCount = detections.filter((d) =>
-            d.categories.some((c) => c.categoryName === "person" && c.score >= 0.45)
-          ).length;
-
-          let foundSuspicious: { label: string; score: number } | null = null;
-          for (const det of detections) {
-            for (const cat of det.categories) {
-              const mapped = SUSPICIOUS_OBJECTS[cat.categoryName.toLowerCase()];
-              if (mapped && cat.score >= 0.34) {
-                foundSuspicious = { label: mapped, score: Math.round(cat.score * 100) };
-                break;
+        // B. DETEKSI SMARTPHONE, BUKU, LAPTOP & >1 ORANG dengan YOLOv8n ONNX (non-blocking)
+        if (countersRef.current.tick % 2 === 0 && !yoloBusyRef.current) {
+          yoloBusyRef.current = true;
+          detectObjectsYoloV8(video)
+            .then(async (yoloRes) => {
+              if (cancelled) return;
+              if (yoloRes.suspicious) {
+                countersRef.current.objectHeld += 1;
+                await triggerViolation(
+                  "phone_detected",
+                  `YOLOv8n mendeteksi ${yoloRes.suspicious.label} (${yoloRes.suspicious.className} · akurasi ${yoloRes.suspicious.score}%) di depan kamera!`,
+                  `Terdeteksi ${yoloRes.suspicious.label}!`
+                );
+              } else if (yoloRes.personCount > 1) {
+                await triggerViolation(
+                  "phone_detected",
+                  `YOLOv8n mendeteksi ${yoloRes.personCount} orang di depan kamera (indikasi dibantu orang lain).`,
+                  `Terdeteksi ${yoloRes.personCount} Orang!`
+                );
+              } else {
+                countersRef.current.objectHeld = 0;
               }
-            }
-            if (foundSuspicious) break;
-          }
-
-          if (foundSuspicious) {
-            countersRef.current.objectHeld += 1;
-            await triggerViolation(
-              "phone_detected",
-              `Terdeteksi memegang/menggunakan ${foundSuspicious.label} di depan kamera (akurasi AI ${foundSuspicious.score}%).`,
-              `Terdeteksi ${foundSuspicious.label}!`
-            );
-            return;
-          } else if (personCount > 1) {
-            await triggerViolation(
-              "phone_detected",
-              `Terdeteksi ${personCount} orang di depan kamera (indikasi dibantu orang lain).`,
-              `Terdeteksi ${personCount} Orang!`
-            );
-            return;
-          } else {
-            countersRef.current.objectHeld = 0;
-          }
+            })
+            .catch(() => {})
+            .finally(() => {
+              yoloBusyRef.current = false;
+            });
         }
 
         // C. DETEKSI WAJAH 3D (Wajah Ada/Hilang, >1 Wajah, Menoleh Kiri/Kanan, Menunduk)
@@ -482,9 +437,9 @@ export default function CameraProctorWidget({
             >
               {aiStatus === "loading" && <Loader2 className="w-3 h-3 animate-spin" />}
               {aiStatus === "ready"
-                ? "AI Wajah & Objek Siap"
+                ? "AI 3D + YOLOv8n Siap"
                 : aiStatus === "loading"
-                ? "Memuat Model AI..."
+                ? "Memuat AI & YOLOv8n..."
                 : "Mode Standar"}
             </span>
           </div>
