@@ -1152,9 +1152,16 @@ export default function QuizTakerClient({
   ).length;
   const progressPct = Math.round(((currentIndex + 1) / orderedQuestions.length) * 100);
 
+  const isSimQuestion =
+    currentQuestion?.type === "diagram_sim" || currentQuestion?.type === "cisco_sim";
+
   // Tampilan Pengerjaan Soal SATU PER SATU + PANEL NOMOR SOAL KOREKSI DI SISI KANAN
   return (
-    <div className="max-w-5xl mx-auto space-y-4 relative">
+    <div
+      className={`${
+        isSimQuestion ? "w-full max-w-none" : "max-w-5xl mx-auto"
+      } space-y-4 relative`}
+    >
       {/* OVERLAY PENUTUP & PAUSE OTOMATIS KETIKA KAMERA OFF / TERTUTUP */}
       {cameraPaused && (
         <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-6">
@@ -1345,9 +1352,13 @@ export default function QuizTakerClient({
       )}
 
       {/* GRID 2 KOLOM: KIRI SOAL TUNGGAL, KANAN NAVIGASI NOMOR SOAL UNTUK KOREKSI */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-5 items-start">
+      <div
+        className={`grid grid-cols-1 ${
+          isSimQuestion ? "lg:grid-cols-6" : "lg:grid-cols-4"
+        } gap-4 items-start`}
+      >
         {/* KOLOM KIRI: KARTU SOAL TUNGGAL */}
-        <div className="lg:col-span-3">
+        <div className={isSimQuestion ? "lg:col-span-5" : "lg:col-span-3"}>
           {currentQuestion && (
             <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4 select-none">
               <div className="flex items-center justify-between">
@@ -1412,7 +1423,7 @@ export default function QuizTakerClient({
                         [currentQuestion.id]: JSON.stringify(nextDiag),
                       }))
                     }
-                    heightClass="h-[460px]"
+                    heightClass="h-[calc(100vh-16rem)] min-h-[560px]"
                   />
                   <p className="text-[11px] text-slate-500">
                     * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas di atas, lalu klik Simpan &amp; Next.
@@ -1428,7 +1439,7 @@ export default function QuizTakerClient({
                         [currentQuestion.id]: JSON.stringify(nextTopo),
                       }))
                     }
-                    heightClass="h-[460px]"
+                    heightClass="h-[calc(100vh-16rem)] min-h-[560px]"
                   />
                   <p className="text-[11px] text-slate-500">
                     * Rancang topologi &amp; konfigurasi IP/CLI Cisco di atas, lalu klik Simpan &amp; Next.

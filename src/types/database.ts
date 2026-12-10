@@ -97,6 +97,7 @@ export interface Assessment {
 export type DiagramKind = "flowchart" | "activity" | "usecase" | "erd";
 
 export type DiagramShapeType =
+  | "text_label"
   | "fc_terminator"
   | "fc_process"
   | "fc_decision"
@@ -128,6 +129,8 @@ export interface DiagramNode {
   fill?: string;
 }
 
+export type DiagramAnchor = "top" | "right" | "bottom" | "left";
+
 export interface DiagramEdge {
   id: string;
   sourceId: string;
@@ -135,6 +138,10 @@ export interface DiagramEdge {
   label?: string;
   style?: "solid" | "dashed";
   arrow?: "end" | "none" | "both";
+  routing?: "orthogonal" | "straight";
+  sourceAnchor?: DiagramAnchor;
+  targetAnchor?: DiagramAnchor;
+  bendOffset?: number;
 }
 
 export interface DiagramData {

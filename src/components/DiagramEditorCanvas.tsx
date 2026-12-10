@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
+  DiagramAnchor,
   DiagramData,
   DiagramEdge,
   DiagramNode,
@@ -32,10 +33,11 @@ interface SymbolItem {
   fill: string;
 }
 
-// Kumpulan simbol penting (Flowchart, Activity, Use Case, ERD, Struktur Organisasi) bergaya Draw.io
+// Kumpulan simbol penting ala Draw.io (termasuk Text)
 const SYMBOLS: SymbolItem[] = [
   { shape: "fc_process", title: "Kotak / Proses / Entity", defaultText: "Teks", w: 132, h: 52, fill: "#ffffff" },
   { shape: "act_action", title: "Kotak Membulat / Action", defaultText: "Aktivitas", w: 136, h: 50, fill: "#ffffff" },
+  { shape: "text_label", title: "Text (Tambahkan Teks Bebas)", defaultText: "Teks Baru", w: 110, h: 32, fill: "transparent" },
   { shape: "uc_usecase", title: "Oval / Use Case / Atribut", defaultText: "Oval", w: 136, h: 56, fill: "#ffffff" },
   { shape: "fc_terminator", title: "Kapsul / Start-End", defaultText: "Mulai", w: 118, h: 44, fill: "#ffffff" },
   { shape: "fc_decision", title: "Belah Ketupat / Decision / Relasi", defaultText: "Kondisi?", w: 112, h: 76, fill: "#ffffff" },
@@ -50,8 +52,8 @@ const SYMBOLS: SymbolItem[] = [
   { shape: "uc_system", title: "System Boundary / Swimlane", defaultText: "Sistem", w: 260, h: 240, fill: "#ffffff" },
 ];
 
-const CANVAS_W = 1600;
-const CANVAS_H = 1000;
+const CANVAS_W = 1800;
+const CANVAS_H = 1100;
 
 type Tool = "select" | "arrow_solid" | "arrow_dashed" | "arrow_both" | "line_plain" | "delete";
 
@@ -78,11 +80,123 @@ export function parseDiagramJson(raw?: string | null): DiagramData {
   return EMPTY_DIAGRAM;
 }
 
+function getAnchorPoint(node: DiagramNode, anchor: DiagramAnchor): { x: number; y: number } {
+  switch (anchor) {
+    case "top":
+      return { x: node.x + node.w / 2, y: node.y };
+    case "bottom":
+      return { x: node.x + node.w / 2, y: node.y + node.h };
+    case "left":
+      return { x: node.x, y: node.y + node.h / 2 };
+    case "right":
+      return { x: node.x + node.w, y: node.y + node.h / 2 };
+  }
+}
+
+function pickDefaultAnchors(
+  s: DiagramNode,
+  t: DiagramNode
+): { sa: DiagramAnchor; ta: DiagramAnchor } {
+  const scx = s.x + s.w / 2;
+  const scy = s.y + s.h / 2;
+  const tcx = t.x + t.w / 2;
+  const tcy = t.y + t.h / 2;
+  const dx = tcx - scx;
+  const dy = tcy - scy;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? { sa: "right", ta: "left" } : { sa: "left", ta: "right" };
+  }
+  return dy >= 0 ? { sa: "bottom", ta: "top" } : { sa: "top", ta: "bottom" };
+}
+
+function findNearestAnchor(node: DiagramNode, px: number, py: number): DiagramAnchor {
+  const anchors: DiagramAnchor[] = ["top", "right", "bottom", "left"];
+  let best: DiagramAnchor = "right";
+  let bestDist = Infinity;
+  for (const a of anchors) {
+    const pt = getAnchorPoint(node, a);
+    const d = Math.hypot(px - pt.x, py - pt.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = a;
+    }
+  }
+  return best;
+}
+
+/**
+ * Menghitung polyline path panah (Orthogonal 90° siku ala Draw.io atau Straight)
+ * beserta koordinat handle tengah yang bisa digeser.
+ */
+function buildEdgeGeometry(s: DiagramNode, t: DiagramNode, edge: DiagramEdge) {
+  const def = pickDefaultAnchors(s, t);
+  const sa = edge.sourceAnchor || def.sa;
+  const ta = edge.targetAnchor || def.ta;
+  const p1 = getAnchorPoint(s, sa);
+  const p2 = getAnchorPoint(t, ta);
+  const routing = edge.routing || "orthogonal";
+
+  if (routing === "straight") {
+    const mx = (p1.x + p2.x) / 2;
+    const my = (p1.y + p2.y) / 2;
+    return {
+      points: [p1, p2],
+      pathD: `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`,
+      midHandle: { x: mx, y: my, axis: "none" as const },
+      p1,
+      p2,
+      sa,
+      ta,
+    };
+  }
+
+  const offset = edge.bendOffset || 0;
+  const isSourceHoriz = sa === "left" || sa === "right";
+  const isTargetHoriz = ta === "left" || ta === "right";
+
+  let pts: { x: number; y: number }[];
+  let midHandle: { x: number; y: number; axis: "x" | "y" };
+
+  if (isSourceHoriz && isTargetHoriz) {
+    // Keluar horizontal -> belok vertikal di midX -> masuk horizontal
+    const midX = (p1.x + p2.x) / 2 + offset;
+    pts = [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
+    midHandle = { x: midX, y: (p1.y + p2.y) / 2, axis: "x" };
+  } else if (!isSourceHoriz && !isTargetHoriz) {
+    // Keluar vertikal -> belok horizontal di midY -> masuk vertikal (persis seperti contoh gambar!)
+    const midY = (p1.y + p2.y) / 2 + offset;
+    pts = [p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2];
+    midHandle = { x: (p1.x + p2.x) / 2, y: midY, axis: "y" };
+  } else if (isSourceHoriz && !isTargetHoriz) {
+    // L-shape / Z-shape: keluar horizontal lalu vertikal
+    const cornerX = p2.x + offset;
+    pts =
+      offset === 0
+        ? [p1, { x: p2.x, y: p1.y }, p2]
+        : [p1, { x: cornerX, y: p1.y }, { x: cornerX, y: p2.y }, p2];
+    midHandle = { x: cornerX, y: (p1.y + p2.y) / 2, axis: "x" };
+  } else {
+    // Keluar vertikal lalu horizontal
+    const cornerY = p2.y + offset;
+    pts =
+      offset === 0
+        ? [p1, { x: p1.x, y: p2.y }, p2]
+        : [p1, { x: p1.x, y: cornerY }, { x: p2.x, y: cornerY }, p2];
+    midHandle = { x: (p1.x + p2.x) / 2, y: cornerY, axis: "y" };
+  }
+
+  const pathD = pts
+    .map((p, idx) => `${idx === 0 ? "M" : "L"} ${Math.round(p.x)} ${Math.round(p.y)}`)
+    .join(" ");
+
+  return { points: pts, pathD, midHandle, p1, p2, sa, ta };
+}
+
 export default function DiagramEditorCanvas({
   value,
   onChange,
   readOnly = false,
-  heightClass = "h-[520px]",
+  heightClass = "h-[580px]",
 }: Props) {
   const [tool, setTool] = useState<Tool>("select");
   const [zoom, setZoom] = useState<number>(1);
@@ -92,6 +206,15 @@ export default function DiagramEditorCanvas({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [connectStartId, setConnectStartId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  // Dragging handle panah (midpoint bend atau anchor endpoint hijau)
+  const [draggingEdgeHandle, setDraggingEdgeHandle] = useState<{
+    edgeId: string;
+    kind: "mid" | "source" | "target";
+    axis?: "x" | "y";
+    startClient: number;
+    startOffset: number;
+  } | null>(null);
 
   // Inline editing saat DOUBLE KLIK pada simbol atau panah/garis
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
@@ -115,18 +238,63 @@ export default function DiagramEditorCanvas({
     });
   }
 
-  function addShape(item: SymbolItem) {
+  function deleteSelected() {
+    if (readOnly) return;
+    if (selectedNodeId) {
+      emit({
+        nodes: nodes.filter((n) => n.id !== selectedNodeId),
+        edges: edges.filter(
+          (e) => e.sourceId !== selectedNodeId && e.targetId !== selectedNodeId
+        ),
+      });
+      setSelectedNodeId(null);
+      return true;
+    }
+    if (selectedEdgeId) {
+      emit({
+        edges: edges.filter((e) => e.id !== selectedEdgeId),
+      });
+      setSelectedEdgeId(null);
+      return true;
+    }
+    return false;
+  }
+
+  // Shortcut keyboard Delete / Backspace untuk menghapus simbol atau panah yang dipilih
+  useEffect(() => {
+    if (readOnly) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (editingNodeId || editingEdgeId) return;
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea") return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedNodeId || selectedEdgeId) {
+          e.preventDefault();
+          deleteSelected();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readOnly, selectedNodeId, selectedEdgeId, editingNodeId, editingEdgeId, nodes, edges]);
+
+  function addShapeAt(item: SymbolItem, dropX?: number, dropY?: number) {
     if (readOnly) return;
     const sc = scrollRef.current;
-    const baseX = sc ? (sc.scrollLeft + 140) / zoom : 140;
-    const baseY = sc ? (sc.scrollTop + 90) / zoom : 90;
+    const fallbackX = sc ? (sc.scrollLeft + 140) / zoom : 140;
+    const fallbackY = sc ? (sc.scrollTop + 90) / zoom : 90;
+
+    const rawX = dropX !== undefined ? dropX - item.w / 2 : fallbackX + ((nodes.length * 36) % 260);
+    const rawY = dropY !== undefined ? dropY - item.h / 2 : fallbackY + ((nodes.length * 32) % 200);
+
     const id = `dn_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     const newNode: DiagramNode = {
       id,
       shape: item.shape,
       label: item.defaultText,
-      x: Math.min(CANVAS_W - item.w - 20, Math.round(baseX + ((nodes.length * 36) % 260))),
-      y: Math.min(CANVAS_H - item.h - 20, Math.round(baseY + ((nodes.length * 32) % 200))),
+      x: Math.max(8, Math.min(CANVAS_W - item.w - 8, Math.round(rawX))),
+      y: Math.max(8, Math.min(CANVAS_H - item.h - 8, Math.round(rawY))),
       w: item.w,
       h: item.h,
       fill: item.fill,
@@ -137,6 +305,20 @@ export default function DiagramEditorCanvas({
     setSelectedNodeId(id);
     setSelectedEdgeId(null);
     setTool("select");
+  }
+
+  function handleCanvasDrop(e: React.DragEvent) {
+    e.preventDefault();
+    if (readOnly) return;
+    const shapeKey = e.dataTransfer.getData("application/x-diagram-shape") as DiagramShapeType;
+    if (!shapeKey) return;
+    const item = SYMBOLS.find((s) => s.shape === shapeKey);
+    if (!item) return;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const dropX = (e.clientX - rect.left) / zoom;
+    const dropY = (e.clientY - rect.top) / zoom;
+    addShapeAt(item, dropX, dropY);
   }
 
   function commitInlineNode() {
@@ -183,6 +365,8 @@ export default function DiagramEditorCanvas({
       } else if (connectStartId === node.id) {
         setConnectStartId(null);
       } else {
+        const sNode = nodes.find((n) => n.id === connectStartId);
+        const anchors = sNode ? pickDefaultAnchors(sNode, node) : { sa: "right" as const, ta: "left" as const };
         const edgeId = `de_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
         const newEdge: DiagramEdge = {
           id: edgeId,
@@ -196,6 +380,10 @@ export default function DiagramEditorCanvas({
               : tool === "arrow_both"
               ? "both"
               : "end",
+          routing: "orthogonal",
+          sourceAnchor: anchors.sa,
+          targetAnchor: anchors.ta,
+          bendOffset: 0,
         };
         emit({ edges: [...edges, newEdge] });
         setConnectStartId(null);
@@ -275,9 +463,53 @@ export default function DiagramEditorCanvas({
     }
   }
 
+  // Dragging untuk menyesuaikan handle tengah panah (biru) & titik jangkar panah (hijau)
+  function handleCanvasPointerMove(e: React.PointerEvent) {
+    if (!draggingEdgeHandle || readOnly) return;
+    const ed = edges.find((x) => x.id === draggingEdgeHandle.edgeId);
+    if (!ed) return;
+
+    if (draggingEdgeHandle.kind === "mid" && draggingEdgeHandle.axis) {
+      const curr = draggingEdgeHandle.axis === "x" ? e.clientX : e.clientY;
+      const delta = Math.round((curr - draggingEdgeHandle.startClient) / zoom);
+      emit({
+        edges: edges.map((x) =>
+          x.id === ed.id ? { ...x, bendOffset: draggingEdgeHandle.startOffset + delta } : x
+        ),
+      });
+    } else if (draggingEdgeHandle.kind === "source" || draggingEdgeHandle.kind === "target") {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const px = (e.clientX - rect.left) / zoom;
+      const py = (e.clientY - rect.top) / zoom;
+      const hostNode = nodes.find(
+        (n) => n.id === (draggingEdgeHandle.kind === "source" ? ed.sourceId : ed.targetId)
+      );
+      if (!hostNode) return;
+      const nearest = findNearestAnchor(hostNode, px, py);
+      emit({
+        edges: edges.map((x) =>
+          x.id === ed.id
+            ? draggingEdgeHandle.kind === "source"
+              ? { ...x, sourceAnchor: nearest, bendOffset: 0 }
+              : { ...x, targetAnchor: nearest, bendOffset: 0 }
+            : x
+        ),
+      });
+    }
+  }
+
+  function handleCanvasPointerUp() {
+    if (draggingEdgeHandle) setDraggingEdgeHandle(null);
+  }
+
   function renderPaletteIcon(shape: DiagramShapeType) {
     const s = "#334155";
     switch (shape) {
+      case "text_label":
+        return (
+          <span className="text-[11px] font-bold text-slate-700 tracking-tight">Text</span>
+        );
       case "fc_process":
       case "erd_entity":
         return (
@@ -380,10 +612,29 @@ export default function DiagramEditorCanvas({
 
   function renderShapeVisual(n: DiagramNode) {
     const fill = n.fill || "#ffffff";
-    const stroke = selectedNodeId === n.id ? "#2563eb" : "#1e293b";
-    const sw = selectedNodeId === n.id ? 2.2 : 1.5;
+    const isSel = selectedNodeId === n.id;
+    const stroke = isSel ? "#2563eb" : "#1e293b";
+    const sw = isSel ? 2.2 : 1.5;
 
     switch (n.shape) {
+      case "text_label":
+        return (
+          <svg width={n.w} height={n.h} className="overflow-visible">
+            {isSel && (
+              <rect
+                x={1}
+                y={1}
+                width={n.w - 2}
+                height={n.h - 2}
+                rx={3}
+                fill="rgba(59,130,246,0.06)"
+                stroke="#2563eb"
+                strokeWidth={1.2}
+                strokeDasharray="4 3"
+              />
+            )}
+          </svg>
+        );
       case "fc_terminator":
         return (
           <svg width={n.w} height={n.h} className="overflow-visible">
@@ -504,6 +755,15 @@ export default function DiagramEditorCanvas({
     }
   }
 
+  const selectedEdgeObj = edges.find((e) => e.id === selectedEdgeId) || null;
+  const selectedEdgeGeom = (() => {
+    if (!selectedEdgeObj) return null;
+    const s = nodes.find((n) => n.id === selectedEdgeObj.sourceId);
+    const t = nodes.find((n) => n.id === selectedEdgeObj.targetId);
+    if (!s || !t) return null;
+    return buildEdgeGeometry(s, t, selectedEdgeObj);
+  })();
+
   return (
     <div className={`flex flex-col bg-[#f1f3f4] rounded-xl border border-slate-300 overflow-hidden ${heightClass}`}>
       {/* TOOLBAR ATAS MINIMALIS ALA DRAW.IO */}
@@ -541,19 +801,27 @@ export default function DiagramEditorCanvas({
               <button
                 type="button"
                 onClick={() => {
-                  setTool("delete");
-                  setConnectStartId(null);
+                  // Jika ada simbol atau panah yang sedang dipilih -> langsung hapus!
+                  if (deleteSelected()) {
+                    setTool("select");
+                  } else {
+                    setTool(tool === "delete" ? "select" : "delete");
+                    setConnectStartId(null);
+                  }
                 }}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
-                  tool === "delete"
+                  selectedNodeId || selectedEdgeId
+                    ? "bg-red-600 hover:bg-red-700 text-white"
+                    : tool === "delete"
                     ? "bg-red-50 text-red-700 border border-red-200"
                     : "text-slate-600 hover:bg-slate-100"
                 }`}
+                title="Hapus simbol/panah yang dipilih (atau tekan tombol Delete)"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Hapus
               </button>
-              <span className="hidden sm:inline text-[11px] text-slate-400 pl-2">
-                Double-klik simbol atau panah untuk mengubah teks
+              <span className="hidden md:inline text-[11px] text-slate-400 pl-2">
+                Drag simbol ke kanvas · Double-klik simbol/panah untuk edit teks · Geser titik biru/hijau pada panah
               </span>
             </>
           )}
@@ -587,10 +855,10 @@ export default function DiagramEditorCanvas({
         </div>
       </div>
 
-      {/* BODY: SIDEBAR SIMBOL DI KIRI (BISA DI-MINIMIZE) + KANVAS GRID PUTIH ALA DRAW.IO */}
+      {/* BODY: SIDEBAR SIMBOL DI KIRI (DRAG & DROP + BISA DI-MINIMIZE) + KANVAS GRID PUTIH */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {!readOnly && !leftCollapsed && (
-          <aside className="w-52 bg-[#f8f9fa] border-r border-slate-200 overflow-y-auto shrink-0 p-2.5 space-y-3 select-none">
+          <aside className="w-48 bg-[#f8f9fa] border-r border-slate-200 overflow-y-auto shrink-0 p-2.5 space-y-3 select-none">
             <div>
               <p className="text-[11px] font-bold text-slate-600 mb-2 px-1">Umum</p>
               <div className="grid grid-cols-4 gap-1">
@@ -598,9 +866,14 @@ export default function DiagramEditorCanvas({
                   <button
                     key={item.shape}
                     type="button"
-                    onClick={() => addShape(item)}
-                    title={item.title}
-                    className="h-10 rounded-lg bg-white hover:bg-blue-50 border border-transparent hover:border-blue-300 flex items-center justify-center cursor-pointer transition"
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("application/x-diagram-shape", item.shape);
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onClick={() => addShapeAt(item)}
+                    title={`${item.title} (Klik atau Drag & Drop ke kanvas)`}
+                    className="h-10 rounded-lg bg-white hover:bg-blue-50 border border-transparent hover:border-blue-300 flex items-center justify-center cursor-grab active:cursor-grabbing transition"
                   >
                     {renderPaletteIcon(item.shape)}
                   </button>
@@ -619,7 +892,7 @@ export default function DiagramEditorCanvas({
                     setTool("arrow_solid");
                     setConnectStartId(null);
                   }}
-                  title="Panah (Klik 2 simbol untuk menghubungkan)"
+                  title="Panah Siku 90° (Klik 2 simbol)"
                   className={`h-10 rounded-lg flex items-center justify-center cursor-pointer border transition ${
                     tool === "arrow_solid"
                       ? "bg-blue-100 border-blue-400"
@@ -627,8 +900,8 @@ export default function DiagramEditorCanvas({
                   }`}
                 >
                   <svg viewBox="0 0 32 20" className="w-6 h-5">
-                    <line x1="4" y1="16" x2="26" y2="4" stroke="#334155" strokeWidth="1.6" />
-                    <polygon points="28,3 21,4 25,9" fill="#334155" />
+                    <path d="M 4 16 L 16 16 L 16 4 L 26 4" fill="none" stroke="#334155" strokeWidth="1.6" />
+                    <polygon points="28,4 22,1.5 22,6.5" fill="#334155" />
                   </svg>
                 </button>
                 <button
@@ -655,7 +928,7 @@ export default function DiagramEditorCanvas({
                     setTool("line_plain");
                     setConnectStartId(null);
                   }}
-                  title="Garis Lurus (ERD / Struktur Organisasi)"
+                  title="Garis Lurus / Siku (ERD / Struktur Organisasi)"
                   className={`h-10 rounded-lg flex items-center justify-center cursor-pointer border transition ${
                     tool === "line_plain"
                       ? "bg-blue-100 border-blue-400"
@@ -700,10 +973,17 @@ export default function DiagramEditorCanvas({
         {/* LEMBAR KERJA KERTAS GRID KOTAK PUTIH ALA DRAW.IO */}
         <div
           ref={scrollRef}
-          className="flex-1 overflow-auto bg-[#eceff1] p-4 sm:p-6 relative"
+          className="flex-1 overflow-auto bg-[#eceff1] p-3 relative"
         >
           <div
             ref={canvasRef}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+            }}
+            onDrop={handleCanvasDrop}
+            onPointerMove={handleCanvasPointerMove}
+            onPointerUp={handleCanvasPointerUp}
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 setSelectedNodeId(null);
@@ -732,11 +1012,12 @@ export default function DiagramEditorCanvas({
                 position: "relative",
               }}
             >
-              {/* SVG LAYER: PANAH & GARIS (DOUBLE KLIK UNTUK EDIT TEKS PANAH) */}
+              {/* SVG LAYER: PANAH ORTHOGONAL 90° & HANDLE PENYESUAIAN */}
               <svg
                 width={CANVAS_W}
                 height={CANVAS_H}
                 className="absolute inset-0 pointer-events-none"
+                style={{ zIndex: 12 }}
               >
                 <defs>
                   <marker
@@ -767,12 +1048,7 @@ export default function DiagramEditorCanvas({
                   const s = nodes.find((n) => n.id === edge.sourceId);
                   const t = nodes.find((n) => n.id === edge.targetId);
                   if (!s || !t) return null;
-                  const x1 = s.x + s.w / 2;
-                  const y1 = s.y + s.h / 2;
-                  const x2 = t.x + t.w / 2;
-                  const y2 = t.y + t.h / 2;
-                  const mx = (x1 + x2) / 2;
-                  const my = (y1 + y2) / 2;
+                  const geom = buildEdgeGeometry(s, t, edge);
                   const isSel = selectedEdgeId === edge.id;
 
                   return (
@@ -794,15 +1070,19 @@ export default function DiagramEditorCanvas({
                         handleEdgeDoubleClick(edge);
                       }}
                     >
-                      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={16} />
-                      <line
-                        x1={x1}
-                        y1={y1}
-                        x2={x2}
-                        y2={y2}
-                        stroke={isSel ? "#2563eb" : "#1e293b"}
-                        strokeWidth={isSel ? 2.6 : 1.7}
-                        strokeDasharray={edge.style === "dashed" ? "6 4" : undefined}
+                      <path d={geom.pathD} fill="none" stroke="transparent" strokeWidth={16} />
+                      <path
+                        d={geom.pathD}
+                        fill="none"
+                        stroke={isSel ? "#0284c7" : "#1e293b"}
+                        strokeWidth={isSel ? 2.4 : 1.6}
+                        strokeDasharray={
+                          edge.style === "dashed"
+                            ? "6 4"
+                            : isSel
+                            ? "5 3"
+                            : undefined
+                        }
                         markerEnd={
                           edge.arrow === "end" || edge.arrow === "both"
                             ? "url(#dio-arrow-end)"
@@ -812,11 +1092,87 @@ export default function DiagramEditorCanvas({
                           edge.arrow === "both" ? "url(#dio-arrow-start)" : undefined
                         }
                       />
+
+                      {/* HANDLE PENYESUAIAN PANAH ALA DRAW.IO (TITIK BIRU TENGAH & TITIK HIJAU JANGKAR) */}
+                      {isSel && !readOnly && (
+                        <>
+                          {/* Handle biru tengah untuk menggeser siku panah */}
+                          {geom.midHandle.axis !== "none" && (
+                            <circle
+                              cx={geom.midHandle.x}
+                              cy={geom.midHandle.y}
+                              r={6}
+                              fill="#7dd3fc"
+                              stroke="#0284c7"
+                              strokeWidth={1.5}
+                              className={
+                                geom.midHandle.axis === "x"
+                                  ? "cursor-ew-resize"
+                                  : "cursor-ns-resize"
+                              }
+                              onPointerDown={(ev) => {
+                                ev.stopPropagation();
+                                setDraggingEdgeHandle({
+                                  edgeId: edge.id,
+                                  kind: "mid",
+                                  axis: geom.midHandle.axis === "x" ? "x" : "y",
+                                  startClient:
+                                    geom.midHandle.axis === "x" ? ev.clientX : ev.clientY,
+                                  startOffset: edge.bendOffset || 0,
+                                });
+                              }}
+                            />
+                          )}
+
+                          {/* Handle hijau jangkar sumber (geser ke sisi atas/bawah/kiri/kanan simbol) */}
+                          <g
+                            className="cursor-move"
+                            onPointerDown={(ev) => {
+                              ev.stopPropagation();
+                              setDraggingEdgeHandle({
+                                edgeId: edge.id,
+                                kind: "source",
+                                startClient: ev.clientX,
+                                startOffset: 0,
+                              });
+                            }}
+                          >
+                            <circle cx={geom.p1.x} cy={geom.p1.y} r={7} fill="#16a34a" stroke="#ffffff" strokeWidth={1.5} />
+                            <path
+                              d={`M ${geom.p1.x - 3} ${geom.p1.y - 3} L ${geom.p1.x + 3} ${geom.p1.y + 3} M ${geom.p1.x + 3} ${geom.p1.y - 3} L ${geom.p1.x - 3} ${geom.p1.y + 3}`}
+                              stroke="#ffffff"
+                              strokeWidth={1.5}
+                            />
+                          </g>
+
+                          {/* Handle hijau jangkar tujuan */}
+                          <g
+                            className="cursor-move"
+                            onPointerDown={(ev) => {
+                              ev.stopPropagation();
+                              setDraggingEdgeHandle({
+                                edgeId: edge.id,
+                                kind: "target",
+                                startClient: ev.clientX,
+                                startOffset: 0,
+                              });
+                            }}
+                          >
+                            <circle cx={geom.p2.x} cy={geom.p2.y} r={7} fill="#16a34a" stroke="#ffffff" strokeWidth={1.5} />
+                            <path
+                              d={`M ${geom.p2.x - 3} ${geom.p2.y - 3} L ${geom.p2.x + 3} ${geom.p2.y + 3} M ${geom.p2.x + 3} ${geom.p2.y - 3} L ${geom.p2.x - 3} ${geom.p2.y + 3}`}
+                              stroke="#ffffff"
+                              strokeWidth={1.5}
+                            />
+                          </g>
+                        </>
+                      )}
+
                       {edge.label && editingEdgeId !== edge.id && (
                         <g>
                           <rect
-                            x={mx - Math.max(22, edge.label.length * 4)}
-                            y={my - 11}
+                            x={geom.midHandle.x - Math.max(22, edge.label.length * 4)}
+                            y={geom.midHandle.y - 11}
                             width={Math.max(44, edge.label.length * 8)}
                             height={20}
                             rx={3}
@@ -824,8 +1180,8 @@ export default function DiagramEditorCanvas({
                             stroke="#cbd5e1"
                           />
                           <text
-                            x={mx}
-                            y={my + 3}
+                            x={geom.midHandle.x}
+                            y={geom.midHandle.y + 3}
                             textAnchor="middle"
                             fontSize="11"
                             fontWeight="600"
@@ -840,6 +1196,97 @@ export default function DiagramEditorCanvas({
                 })}
               </svg>
 
+              {/* MINI TOOLBAR FLOATING SAAT PANAH DIPILIH (UBAH PUTUS-PUTUS / SIKU-LURUS / ARAH PANAH) */}
+              {selectedEdgeObj && selectedEdgeGeom && !readOnly && !editingEdgeId && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: "absolute",
+                    left: Math.max(12, selectedEdgeGeom.midHandle.x - 85),
+                    top: Math.max(12, selectedEdgeGeom.midHandle.y - 46),
+                    zIndex: 35,
+                  }}
+                  className="flex items-center gap-1 bg-white border border-slate-200 rounded-xl shadow-lg px-2 py-1 text-[11px] font-semibold text-slate-700"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      emit({
+                        edges: edges.map((e) =>
+                          e.id === selectedEdgeObj.id
+                            ? { ...e, style: e.style === "dashed" ? "solid" : "dashed" }
+                            : e
+                        ),
+                      })
+                    }
+                    className="px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    title="Ubah Garis Solid / Putus-Putus"
+                  >
+                    {selectedEdgeObj.style === "dashed" ? "Solid" : "Putus²"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      emit({
+                        edges: edges.map((e) =>
+                          e.id === selectedEdgeObj.id
+                            ? {
+                                ...e,
+                                routing:
+                                  (e.routing || "orthogonal") === "orthogonal"
+                                    ? "straight"
+                                    : "orthogonal",
+                              }
+                            : e
+                        ),
+                      })
+                    }
+                    className="px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    title="Ubah Siku 90° / Lurus"
+                  >
+                    {(selectedEdgeObj.routing || "orthogonal") === "orthogonal"
+                      ? "Lurus"
+                      : "Siku 90°"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      emit({
+                        edges: edges.map((e) =>
+                          e.id === selectedEdgeObj.id
+                            ? {
+                                ...e,
+                                arrow:
+                                  e.arrow === "end"
+                                    ? "both"
+                                    : e.arrow === "both"
+                                    ? "none"
+                                    : "end",
+                              }
+                            : e
+                        ),
+                      })
+                    }
+                    className="px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    title="Ubah Arah Panah"
+                  >
+                    {selectedEdgeObj.arrow === "end"
+                      ? "→"
+                      : selectedEdgeObj.arrow === "both"
+                      ? "↔"
+                      : "—"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteSelected()}
+                    className="p-1 rounded-lg text-red-600 hover:bg-red-50 cursor-pointer"
+                    title="Hapus Panah"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* INPUT INLINE EDIT TEKS PANAH SAAT DOUBLE KLIK */}
               {editingEdgeId &&
                 (() => {
@@ -848,8 +1295,7 @@ export default function DiagramEditorCanvas({
                   const s = nodes.find((n) => n.id === ed.sourceId);
                   const t = nodes.find((n) => n.id === ed.targetId);
                   if (!s || !t) return null;
-                  const mx = (s.x + s.w / 2 + t.x + t.w / 2) / 2;
-                  const my = (s.y + s.h / 2 + t.y + t.h / 2) / 2;
+                  const geom = buildEdgeGeometry(s, t, ed);
                   return (
                     <input
                       autoFocus
@@ -864,10 +1310,10 @@ export default function DiagramEditorCanvas({
                       placeholder="Label panah..."
                       style={{
                         position: "absolute",
-                        left: mx - 60,
-                        top: my - 13,
+                        left: geom.midHandle.x - 60,
+                        top: geom.midHandle.y - 13,
                         width: 120,
-                        zIndex: 30,
+                        zIndex: 40,
                       }}
                       className="px-2 py-0.5 text-center text-xs font-semibold bg-white border-2 border-blue-500 rounded shadow-md focus:outline-none text-slate-900"
                     />
