@@ -97,7 +97,8 @@ export default function DiagramEditorCanvas({
       }
 
       if (msg.event === "configure") {
-        // Konfigurasi tampilan agar bersih & langsung fokus ke simbol penting
+        // Konfigurasi tampilan agar bersih: sembunyikan menubar atas (Berkas/Sunting/Lihat/Susun/Ekstra/Bantuan)
+        // dan langsung fokus ke toolbar & simbol penting
         iframeRef.current.contentWindow?.postMessage(
           JSON.stringify({
             action: "configure",
@@ -105,6 +106,7 @@ export default function DiagramEditorCanvas({
               defaultLibraries: "general;flowchart;uml;er",
               enabledLibraries: ["general", "flowchart", "uml", "er", "arrows2"],
               compressXml: false,
+              css: ".geMenubarContainer, .geMenubar { display: none !important; height: 0 !important; min-height: 0 !important; overflow: hidden !important; } .geToolbarContainer { top: 0 !important; } .geSidebarContainer, .geDiagramContainer, .geFormatContainer, .geHsplit { top: 38px !important; }",
             },
           }),
           "*"
