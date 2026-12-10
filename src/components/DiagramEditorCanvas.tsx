@@ -4,19 +4,16 @@ import { useRef, useState } from "react";
 import type {
   DiagramData,
   DiagramEdge,
-  DiagramKind,
   DiagramNode,
   DiagramShapeType,
 } from "@/types/database";
 import {
   MousePointer2,
-  ArrowRight,
-  Minus,
   Trash2,
   ZoomIn,
   ZoomOut,
-  Plus,
-  GitCommitHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 
 interface Props {
@@ -26,61 +23,37 @@ interface Props {
   heightClass?: string;
 }
 
-interface PaletteItem {
+interface SymbolItem {
   shape: DiagramShapeType;
-  label: string;
+  title: string;
   defaultText: string;
   w: number;
   h: number;
   fill: string;
 }
 
-const PALETTES: Record<DiagramKind, { title: string; items: PaletteItem[] }> = {
-  flowchart: {
-    title: "Flowchart",
-    items: [
-      { shape: "fc_terminator", label: "Start / End", defaultText: "Mulai", w: 120, h: 48, fill: "#dcfce7" },
-      { shape: "fc_process", label: "Proses", defaultText: "Proses Data", w: 136, h: 56, fill: "#e0e7ff" },
-      { shape: "fc_decision", label: "Decision", defaultText: "Valid?", w: 116, h: 80, fill: "#fef3c7" },
-      { shape: "fc_io", label: "Input / Output", defaultText: "Input Data", w: 136, h: 52, fill: "#e0f2fe" },
-      { shape: "fc_document", label: "Dokumen", defaultText: "Laporan", w: 130, h: 58, fill: "#f3e8ff" },
-    ],
-  },
-  activity: {
-    title: "Activity Diagram",
-    items: [
-      { shape: "act_initial", label: "Initial Node", defaultText: "", w: 32, h: 32, fill: "#0f172a" },
-      { shape: "act_final", label: "Final Node", defaultText: "", w: 36, h: 36, fill: "#0f172a" },
-      { shape: "act_action", label: "Action", defaultText: "Pilih Menu", w: 140, h: 50, fill: "#dbeafe" },
-      { shape: "act_decision", label: "Decision/Merge", defaultText: "Cek?", w: 96, h: 72, fill: "#fef3c7" },
-      { shape: "act_fork", label: "Fork / Join", defaultText: "", w: 130, h: 12, fill: "#1e293b" },
-      { shape: "act_swimlane", label: "Swimlane", defaultText: "Aktor / Sistem", w: 220, h: 260, fill: "#f8fafc" },
-    ],
-  },
-  usecase: {
-    title: "Use Case",
-    items: [
-      { shape: "uc_actor", label: "Actor", defaultText: "Mahasiswa", w: 72, h: 100, fill: "#ffffff" },
-      { shape: "uc_usecase", label: "Use Case", defaultText: "Login Sistem", w: 150, h: 64, fill: "#eef2ff" },
-      { shape: "uc_system", label: "System Boundary", defaultText: "Sistem LMS", w: 280, h: 280, fill: "#f8fafc" },
-    ],
-  },
-  erd: {
-    title: "ERD",
-    items: [
-      { shape: "erd_entity", label: "Entity", defaultText: "MAHASISWA", w: 136, h: 52, fill: "#dbeafe" },
-      { shape: "erd_weak_entity", label: "Weak Entity", defaultText: "NILAI", w: 136, h: 56, fill: "#e0e7ff" },
-      { shape: "erd_attribute", label: "Atribut", defaultText: "nama", w: 112, h: 46, fill: "#fef9c3" },
-      { shape: "erd_key_attribute", label: "Primary Key", defaultText: "nim", w: 112, h: 46, fill: "#fde68a" },
-      { shape: "erd_relationship", label: "Relasi", defaultText: "Mengambil", w: 126, h: 74, fill: "#dcfce7" },
-    ],
-  },
-};
+// Kumpulan simbol penting (Flowchart, Activity, Use Case, ERD, Struktur Organisasi) bergaya Draw.io
+const SYMBOLS: SymbolItem[] = [
+  { shape: "fc_process", title: "Kotak / Proses / Entity", defaultText: "Teks", w: 132, h: 52, fill: "#ffffff" },
+  { shape: "act_action", title: "Kotak Membulat / Action", defaultText: "Aktivitas", w: 136, h: 50, fill: "#ffffff" },
+  { shape: "uc_usecase", title: "Oval / Use Case / Atribut", defaultText: "Oval", w: 136, h: 56, fill: "#ffffff" },
+  { shape: "fc_terminator", title: "Kapsul / Start-End", defaultText: "Mulai", w: 118, h: 44, fill: "#ffffff" },
+  { shape: "fc_decision", title: "Belah Ketupat / Decision / Relasi", defaultText: "Kondisi?", w: 112, h: 76, fill: "#ffffff" },
+  { shape: "fc_io", title: "Jajar Genjang / Input-Output", defaultText: "Input", w: 132, h: 50, fill: "#ffffff" },
+  { shape: "fc_document", title: "Dokumen", defaultText: "Dokumen", w: 126, h: 56, fill: "#ffffff" },
+  { shape: "erd_weak_entity", title: "Kotak Ganda / Weak Entity", defaultText: "Entitas", w: 132, h: 54, fill: "#ffffff" },
+  { shape: "erd_key_attribute", title: "Primary Key (Garis Bawah)", defaultText: "id_key", w: 116, h: 46, fill: "#ffffff" },
+  { shape: "uc_actor", title: "Aktor (Use Case)", defaultText: "Aktor", w: 68, h: 96, fill: "#ffffff" },
+  { shape: "act_initial", title: "Initial Node (Mulai Activity)", defaultText: "", w: 30, h: 30, fill: "#0f172a" },
+  { shape: "act_final", title: "Final Node (Selesai Activity)", defaultText: "", w: 34, h: 34, fill: "#0f172a" },
+  { shape: "act_fork", title: "Fork / Join Bar", defaultText: "", w: 126, h: 10, fill: "#0f172a" },
+  { shape: "uc_system", title: "System Boundary / Swimlane", defaultText: "Sistem", w: 260, h: 240, fill: "#ffffff" },
+];
 
 const CANVAS_W = 1600;
 const CANVAS_H = 1000;
 
-type Tool = "select" | "arrow_solid" | "arrow_dashed" | "line_plain" | "delete";
+type Tool = "select" | "arrow_solid" | "arrow_dashed" | "arrow_both" | "line_plain" | "delete";
 
 export const EMPTY_DIAGRAM: DiagramData = {
   kind: "flowchart",
@@ -113,45 +86,51 @@ export default function DiagramEditorCanvas({
 }: Props) {
   const [tool, setTool] = useState<Tool>("select");
   const [zoom, setZoom] = useState<number>(1);
+  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
+
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [connectStartId, setConnectStartId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
 
+  // Inline editing saat DOUBLE KLIK pada simbol atau panah/garis
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
+  const [inlineText, setInlineText] = useState<string>("");
+
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const didDragRef = useRef<boolean>(false);
 
-  const kind: DiagramKind = value.kind || "flowchart";
   const nodes = value.nodes || [];
   const edges = value.edges || [];
 
   function emit(next: Partial<DiagramData>) {
     if (readOnly || !onChange) return;
     onChange({
-      kind: next.kind ?? kind,
+      kind: value.kind || "flowchart",
       nodes: next.nodes ?? nodes,
       edges: next.edges ?? edges,
     });
   }
 
-  function addShape(item: PaletteItem) {
+  function addShape(item: SymbolItem) {
     if (readOnly) return;
     const sc = scrollRef.current;
-    const baseX = sc ? (sc.scrollLeft + 120) / zoom : 120;
+    const baseX = sc ? (sc.scrollLeft + 140) / zoom : 140;
     const baseY = sc ? (sc.scrollTop + 90) / zoom : 90;
     const id = `dn_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     const newNode: DiagramNode = {
       id,
       shape: item.shape,
       label: item.defaultText,
-      x: Math.min(CANVAS_W - item.w - 20, Math.round(baseX + ((nodes.length * 40) % 280))),
-      y: Math.min(CANVAS_H - item.h - 20, Math.round(baseY + ((nodes.length * 35) % 200))),
+      x: Math.min(CANVAS_W - item.w - 20, Math.round(baseX + ((nodes.length * 36) % 260))),
+      y: Math.min(CANVAS_H - item.h - 20, Math.round(baseY + ((nodes.length * 32) % 200))),
       w: item.w,
       h: item.h,
       fill: item.fill,
     };
-    // Container shapes (swimlane/system) stay at the back
     const isContainer = item.shape === "act_swimlane" || item.shape === "uc_system";
     const nextNodes = isContainer ? [newNode, ...nodes] : [...nodes, newNode];
     emit({ nodes: nextNodes });
@@ -160,7 +139,28 @@ export default function DiagramEditorCanvas({
     setTool("select");
   }
 
+  function commitInlineNode() {
+    if (!editingNodeId) return;
+    emit({
+      nodes: nodes.map((n) => (n.id === editingNodeId ? { ...n, label: inlineText } : n)),
+    });
+    setEditingNodeId(null);
+  }
+
+  function commitInlineEdge() {
+    if (!editingEdgeId) return;
+    emit({
+      edges: edges.map((e) => (e.id === editingEdgeId ? { ...e, label: inlineText } : e)),
+    });
+    setEditingEdgeId(null);
+  }
+
   function handleNodeClick(node: DiagramNode) {
+    if (didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
+
     if (tool === "delete") {
       if (readOnly) return;
       emit({
@@ -171,7 +171,12 @@ export default function DiagramEditorCanvas({
       return;
     }
 
-    if (tool === "arrow_solid" || tool === "arrow_dashed" || tool === "line_plain") {
+    if (
+      tool === "arrow_solid" ||
+      tool === "arrow_dashed" ||
+      tool === "arrow_both" ||
+      tool === "line_plain"
+    ) {
       if (readOnly) return;
       if (!connectStartId) {
         setConnectStartId(node.id);
@@ -183,9 +188,14 @@ export default function DiagramEditorCanvas({
           id: edgeId,
           sourceId: connectStartId,
           targetId: node.id,
-          label: tool === "arrow_dashed" ? "<<include>>" : "",
+          label: "",
           style: tool === "arrow_dashed" ? "dashed" : "solid",
-          arrow: tool === "line_plain" ? "none" : "end",
+          arrow:
+            tool === "line_plain"
+              ? "none"
+              : tool === "arrow_both"
+              ? "both"
+              : "end",
         };
         emit({ edges: [...edges, newEdge] });
         setConnectStartId(null);
@@ -199,13 +209,35 @@ export default function DiagramEditorCanvas({
     setSelectedEdgeId(null);
   }
 
+  function handleNodeDoubleClick(node: DiagramNode) {
+    if (readOnly) return;
+    if (
+      node.shape === "act_initial" ||
+      node.shape === "act_final" ||
+      node.shape === "act_fork"
+    ) {
+      return;
+    }
+    setEditingEdgeId(null);
+    setEditingNodeId(node.id);
+    setInlineText(node.label || "");
+  }
+
+  function handleEdgeDoubleClick(edge: DiagramEdge) {
+    if (readOnly) return;
+    setEditingNodeId(null);
+    setEditingEdgeId(edge.id);
+    setInlineText(edge.label || "");
+  }
+
   function handlePointerDownNode(e: React.PointerEvent, node: DiagramNode) {
-    if (readOnly || tool !== "select") return;
+    if (readOnly || tool !== "select" || editingNodeId === node.id) return;
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const px = (e.clientX - rect.left) / zoom;
     const py = (e.clientY - rect.top) / zoom;
     dragOffsetRef.current = { dx: px - node.x, dy: py - node.y };
+    didDragRef.current = false;
     setDraggingId(node.id);
     setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
@@ -224,6 +256,9 @@ export default function DiagramEditorCanvas({
     const py = (e.clientY - rect.top) / zoom;
     const nx = Math.max(8, Math.min(CANVAS_W - node.w - 8, Math.round(px - dragOffsetRef.current.dx)));
     const ny = Math.max(8, Math.min(CANVAS_H - node.h - 8, Math.round(py - dragOffsetRef.current.dy)));
+    if (Math.abs(nx - node.x) > 2 || Math.abs(ny - node.y) > 2) {
+      didDragRef.current = true;
+    }
     emit({
       nodes: nodes.map((n) => (n.id === node.id ? { ...n, x: nx, y: ny } : n)),
     });
@@ -240,13 +275,113 @@ export default function DiagramEditorCanvas({
     }
   }
 
-  const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
-  const selectedEdge = edges.find((e) => e.id === selectedEdgeId) || null;
+  function renderPaletteIcon(shape: DiagramShapeType) {
+    const s = "#334155";
+    switch (shape) {
+      case "fc_process":
+      case "erd_entity":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <rect x="3" y="4" width="30" height="16" fill="none" stroke={s} strokeWidth="1.6" />
+          </svg>
+        );
+      case "act_action":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <rect x="3" y="4" width="30" height="16" rx="5" fill="none" stroke={s} strokeWidth="1.6" />
+          </svg>
+        );
+      case "uc_usecase":
+      case "erd_attribute":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <ellipse cx="18" cy="12" rx="15" ry="9" fill="none" stroke={s} strokeWidth="1.6" />
+          </svg>
+        );
+      case "fc_terminator":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <rect x="3" y="5" width="30" height="14" rx="7" fill="none" stroke={s} strokeWidth="1.6" />
+          </svg>
+        );
+      case "fc_decision":
+      case "act_decision":
+      case "erd_relationship":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <polygon points="18,2 33,12 18,22 3,12" fill="none" stroke={s} strokeWidth="1.6" />
+          </svg>
+        );
+      case "fc_io":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <polygon points="8,4 33,4 28,20 3,20" fill="none" stroke={s} strokeWidth="1.6" />
+          </svg>
+        );
+      case "fc_document":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <path d="M4,4 L32,4 L32,18 Q25,14 18,18 T4,18 Z" fill="none" stroke={s} strokeWidth="1.6" />
+          </svg>
+        );
+      case "erd_weak_entity":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <rect x="3" y="3" width="30" height="18" fill="none" stroke={s} strokeWidth="1.5" />
+            <rect x="6" y="6" width="24" height="12" fill="none" stroke={s} strokeWidth="1.2" />
+          </svg>
+        );
+      case "erd_key_attribute":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <ellipse cx="18" cy="12" rx="15" ry="9" fill="none" stroke={s} strokeWidth="1.5" />
+            <line x1="10" y1="15" x2="26" y2="15" stroke={s} strokeWidth="1.5" />
+          </svg>
+        );
+      case "uc_actor":
+        return (
+          <svg viewBox="0 0 24 28" className="w-6 h-6">
+            <circle cx="12" cy="5" r="3.2" fill="none" stroke={s} strokeWidth="1.5" />
+            <line x1="12" y1="8.5" x2="12" y2="18" stroke={s} strokeWidth="1.5" />
+            <line x1="6" y1="12" x2="18" y2="12" stroke={s} strokeWidth="1.5" />
+            <line x1="12" y1="18" x2="7" y2="25" stroke={s} strokeWidth="1.5" />
+            <line x1="12" y1="18" x2="17" y2="25" stroke={s} strokeWidth="1.5" />
+          </svg>
+        );
+      case "act_initial":
+        return (
+          <svg viewBox="0 0 24 24" className="w-5 h-5">
+            <circle cx="12" cy="12" r="7" fill={s} />
+          </svg>
+        );
+      case "act_final":
+        return (
+          <svg viewBox="0 0 24 24" className="w-5 h-5">
+            <circle cx="12" cy="12" r="8" fill="none" stroke={s} strokeWidth="1.6" />
+            <circle cx="12" cy="12" r="4.5" fill={s} />
+          </svg>
+        );
+      case "act_fork":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <rect x="3" y="10" width="30" height="4" rx="1" fill={s} />
+          </svg>
+        );
+      case "uc_system":
+      case "act_swimlane":
+        return (
+          <svg viewBox="0 0 36 24" className="w-7 h-5">
+            <rect x="4" y="2" width="28" height="20" fill="none" stroke={s} strokeWidth="1.5" strokeDasharray="3 2" />
+            <line x1="4" y1="7" x2="32" y2="7" stroke={s} strokeWidth="1.2" />
+          </svg>
+        );
+    }
+  }
 
   function renderShapeVisual(n: DiagramNode) {
-    const fill = n.fill || "#e0e7ff";
-    const stroke = selectedNodeId === n.id ? "#4f46e5" : "#334155";
-    const sw = selectedNodeId === n.id ? 2.5 : 1.5;
+    const fill = n.fill || "#ffffff";
+    const stroke = selectedNodeId === n.id ? "#2563eb" : "#1e293b";
+    const sw = selectedNodeId === n.id ? 2.2 : 1.5;
 
     switch (n.shape) {
       case "fc_terminator":
@@ -259,14 +394,14 @@ export default function DiagramEditorCanvas({
       case "erd_entity":
         return (
           <svg width={n.w} height={n.h} className="overflow-visible">
-            <rect x={2} y={2} width={n.w - 4} height={n.h - 4} rx={4} fill={fill} stroke={stroke} strokeWidth={sw} />
+            <rect x={2} y={2} width={n.w - 4} height={n.h - 4} rx={2} fill={fill} stroke={stroke} strokeWidth={sw} />
           </svg>
         );
       case "erd_weak_entity":
         return (
           <svg width={n.w} height={n.h} className="overflow-visible">
-            <rect x={2} y={2} width={n.w - 4} height={n.h - 4} rx={4} fill={fill} stroke={stroke} strokeWidth={sw} />
-            <rect x={7} y={7} width={n.w - 14} height={n.h - 14} rx={2} fill="none" stroke={stroke} strokeWidth={1.2} />
+            <rect x={2} y={2} width={n.w - 4} height={n.h - 4} rx={2} fill={fill} stroke={stroke} strokeWidth={sw} />
+            <rect x={7} y={7} width={n.w - 14} height={n.h - 14} rx={1} fill="none" stroke={stroke} strokeWidth={1.2} />
           </svg>
         );
       case "fc_decision":
@@ -320,13 +455,13 @@ export default function DiagramEditorCanvas({
       case "act_action":
         return (
           <svg width={n.w} height={n.h}>
-            <rect x={2} y={2} width={n.w - 4} height={n.h - 4} rx={16} fill={fill} stroke={stroke} strokeWidth={sw} />
+            <rect x={2} y={2} width={n.w - 4} height={n.h - 4} rx={12} fill={fill} stroke={stroke} strokeWidth={sw} />
           </svg>
         );
       case "act_fork":
         return (
           <svg width={n.w} height={n.h}>
-            <rect x={1} y={1} width={n.w - 2} height={n.h - 2} rx={3} fill="#0f172a" />
+            <rect x={1} y={1} width={n.w - 2} height={n.h - 2} rx={2} fill="#0f172a" />
           </svg>
         );
       case "act_swimlane":
@@ -338,24 +473,24 @@ export default function DiagramEditorCanvas({
               y={2}
               width={n.w - 4}
               height={n.h - 4}
-              rx={6}
+              rx={4}
               fill={fill}
-              fillOpacity={0.55}
+              fillOpacity={0.6}
               stroke={stroke}
               strokeWidth={sw}
               strokeDasharray={n.shape === "uc_system" ? "6 4" : undefined}
             />
-            <line x1={2} y1={28} x2={n.w - 2} y2={28} stroke={stroke} strokeWidth={1.2} />
+            <line x1={2} y1={26} x2={n.w - 2} y2={26} stroke={stroke} strokeWidth={1.2} />
           </svg>
         );
       case "uc_actor":
         return (
           <svg width={n.w} height={n.h}>
-            <circle cx={n.w / 2} cy={16} r={11} fill="#ffffff" stroke={stroke} strokeWidth={2} />
-            <line x1={n.w / 2} y1={27} x2={n.w / 2} y2={58} stroke={stroke} strokeWidth={2} />
-            <line x1={n.w / 2 - 18} y1={38} x2={n.w / 2 + 18} y2={38} stroke={stroke} strokeWidth={2} />
-            <line x1={n.w / 2} y1={58} x2={n.w / 2 - 16} y2={78} stroke={stroke} strokeWidth={2} />
-            <line x1={n.w / 2} y1={58} x2={n.w / 2 + 16} y2={78} stroke={stroke} strokeWidth={2} />
+            <circle cx={n.w / 2} cy={15} r={10} fill="#ffffff" stroke={stroke} strokeWidth={1.8} />
+            <line x1={n.w / 2} y1={25} x2={n.w / 2} y2={56} stroke={stroke} strokeWidth={1.8} />
+            <line x1={n.w / 2 - 17} y1={36} x2={n.w / 2 + 17} y2={36} stroke={stroke} strokeWidth={1.8} />
+            <line x1={n.w / 2} y1={56} x2={n.w / 2 - 15} y2={76} stroke={stroke} strokeWidth={1.8} />
+            <line x1={n.w / 2} y1={56} x2={n.w / 2 + 15} y2={76} stroke={stroke} strokeWidth={1.8} />
           </svg>
         );
       case "uc_usecase":
@@ -370,38 +505,35 @@ export default function DiagramEditorCanvas({
   }
 
   return (
-    <div className={`flex flex-col bg-white rounded-xl border border-slate-200 overflow-hidden ${heightClass}`}>
-      {/* TOP BAR: JENIS DIAGRAM + ALAT KONEKTOR + ZOOM */}
-      <div className="bg-slate-900 text-white px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-        <div className="flex flex-wrap items-center gap-1">
-          {(["flowchart", "activity", "usecase", "erd"] as DiagramKind[]).map((k) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => emit({ kind: k })}
-              disabled={readOnly}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition cursor-pointer disabled:cursor-default ${
-                kind === k
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-              }`}
-            >
-              {PALETTES[k].title}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
+    <div className={`flex flex-col bg-[#f1f3f4] rounded-xl border border-slate-300 overflow-hidden ${heightClass}`}>
+      {/* TOOLBAR ATAS MINIMALIS ALA DRAW.IO */}
+      <div className="bg-white border-b border-slate-200 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        <div className="flex items-center gap-1.5">
           {!readOnly && (
             <>
+              <button
+                type="button"
+                onClick={() => setLeftCollapsed(!leftCollapsed)}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+                title={leftCollapsed ? "Tampilkan Panel Simbol" : "Minimize Panel Simbol"}
+              >
+                {leftCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
+              <div className="w-px h-4 bg-slate-200" />
               <button
                 type="button"
                 onClick={() => {
                   setTool("select");
                   setConnectStartId(null);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold cursor-pointer ${
-                  tool === "select" ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
+                  tool === "select"
+                    ? "bg-blue-50 text-blue-700 border border-blue-200"
+                    : "text-slate-600 hover:bg-slate-100"
                 }`}
               >
                 <MousePointer2 className="w-3.5 h-3.5" /> Pilih
@@ -409,110 +541,166 @@ export default function DiagramEditorCanvas({
               <button
                 type="button"
                 onClick={() => {
-                  setTool("arrow_solid");
-                  setConnectStartId(null);
-                }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold cursor-pointer ${
-                  tool === "arrow_solid" ? "bg-emerald-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                }`}
-                title="Hubungkan dengan Panah (Flowchart / Activity / Use Case)"
-              >
-                <ArrowRight className="w-3.5 h-3.5" /> Panah
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTool("arrow_dashed");
-                  setConnectStartId(null);
-                }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold cursor-pointer ${
-                  tool === "arrow_dashed" ? "bg-amber-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                }`}
-                title="Panah Putus-Putus (<<include>> / <<extend>>)"
-              >
-                <GitCommitHorizontal className="w-3.5 h-3.5" /> Putus²
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTool("line_plain");
-                  setConnectStartId(null);
-                }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold cursor-pointer ${
-                  tool === "line_plain" ? "bg-cyan-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                }`}
-                title="Garis Relasi / Asosiasi (ERD / Use Case)"
-              >
-                <Minus className="w-3.5 h-3.5" /> Garis
-              </button>
-              <button
-                type="button"
-                onClick={() => {
                   setTool("delete");
                   setConnectStartId(null);
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg font-semibold cursor-pointer ${
-                  tool === "delete" ? "bg-red-600 text-white" : "bg-slate-800 text-red-300 hover:bg-slate-700"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
+                  tool === "delete"
+                    ? "bg-red-50 text-red-700 border border-red-200"
+                    : "text-slate-600 hover:bg-slate-100"
                 }`}
               >
                 <Trash2 className="w-3.5 h-3.5" /> Hapus
               </button>
+              <span className="hidden sm:inline text-[11px] text-slate-400 pl-2">
+                Double-klik simbol atau panah untuk mengubah teks
+              </span>
             </>
           )}
-
-          <div className="flex items-center gap-1 pl-1 border-l border-slate-700">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
-              className="p-1 rounded bg-slate-800 hover:bg-slate-700 cursor-pointer"
-              title="Zoom Out"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="font-mono text-[11px] w-10 text-center">
-              {Math.round(zoom * 100)}%
+          {readOnly && (
+            <span className="text-xs font-semibold text-slate-600 px-1">
+              Preview Diagram (Mode Lihat Saja)
             </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
-              className="p-1 rounded bg-slate-800 hover:bg-slate-700 cursor-pointer"
-              title="Zoom In"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
+            className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+            title="Zoom Out"
+          >
+            <ZoomOut className="w-4 h-4" />
+          </button>
+          <span className="font-mono text-[11px] text-slate-700 w-10 text-center">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
+            className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+            title="Zoom In"
+          >
+            <ZoomIn className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
-      {/* PALETTE SHAPE */}
-      {!readOnly && (
-        <div className="bg-slate-50 border-b border-slate-200 px-3 py-2 flex flex-wrap items-center gap-1.5 shrink-0">
-          <span className="text-[11px] font-bold text-slate-500 uppercase mr-1">
-            Tambah {PALETTES[kind].title}:
-          </span>
-          {PALETTES[kind].items.map((item) => (
-            <button
-              key={item.shape}
-              type="button"
-              onClick={() => addShape(item)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-slate-700 text-xs font-medium shadow-2xs cursor-pointer"
-            >
-              <Plus className="w-3 h-3 text-indigo-600" />
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* AREA KANVAS + INSPECTOR PROPERTI */}
+      {/* BODY: SIDEBAR SIMBOL DI KIRI (BISA DI-MINIMIZE) + KANVAS GRID PUTIH ALA DRAW.IO */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
+        {!readOnly && !leftCollapsed && (
+          <aside className="w-52 bg-[#f8f9fa] border-r border-slate-200 overflow-y-auto shrink-0 p-2.5 space-y-3 select-none">
+            <div>
+              <p className="text-[11px] font-bold text-slate-600 mb-2 px-1">Umum</p>
+              <div className="grid grid-cols-4 gap-1">
+                {SYMBOLS.map((item) => (
+                  <button
+                    key={item.shape}
+                    type="button"
+                    onClick={() => addShape(item)}
+                    title={item.title}
+                    className="h-10 rounded-lg bg-white hover:bg-blue-50 border border-transparent hover:border-blue-300 flex items-center justify-center cursor-pointer transition"
+                  >
+                    {renderPaletteIcon(item.shape)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200">
+              <p className="text-[11px] font-bold text-slate-600 mb-2 px-1">
+                Panah &amp; Garis
+              </p>
+              <div className="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTool("arrow_solid");
+                    setConnectStartId(null);
+                  }}
+                  title="Panah (Klik 2 simbol untuk menghubungkan)"
+                  className={`h-10 rounded-lg flex items-center justify-center cursor-pointer border transition ${
+                    tool === "arrow_solid"
+                      ? "bg-blue-100 border-blue-400"
+                      : "bg-white border-transparent hover:bg-blue-50 hover:border-blue-300"
+                  }`}
+                >
+                  <svg viewBox="0 0 32 20" className="w-6 h-5">
+                    <line x1="4" y1="16" x2="26" y2="4" stroke="#334155" strokeWidth="1.6" />
+                    <polygon points="28,3 21,4 25,9" fill="#334155" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTool("arrow_dashed");
+                    setConnectStartId(null);
+                  }}
+                  title="Panah Putus-Putus (<<include>> / <<extend>>)"
+                  className={`h-10 rounded-lg flex items-center justify-center cursor-pointer border transition ${
+                    tool === "arrow_dashed"
+                      ? "bg-blue-100 border-blue-400"
+                      : "bg-white border-transparent hover:bg-blue-50 hover:border-blue-300"
+                  }`}
+                >
+                  <svg viewBox="0 0 32 20" className="w-6 h-5">
+                    <line x1="4" y1="16" x2="26" y2="4" stroke="#334155" strokeWidth="1.6" strokeDasharray="3 2" />
+                    <polygon points="28,3 21,4 25,9" fill="#334155" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTool("line_plain");
+                    setConnectStartId(null);
+                  }}
+                  title="Garis Lurus (ERD / Struktur Organisasi)"
+                  className={`h-10 rounded-lg flex items-center justify-center cursor-pointer border transition ${
+                    tool === "line_plain"
+                      ? "bg-blue-100 border-blue-400"
+                      : "bg-white border-transparent hover:bg-blue-50 hover:border-blue-300"
+                  }`}
+                >
+                  <svg viewBox="0 0 32 20" className="w-6 h-5">
+                    <line x1="4" y1="16" x2="28" y2="4" stroke="#334155" strokeWidth="1.8" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTool("arrow_both");
+                    setConnectStartId(null);
+                  }}
+                  title="Panah Dua Arah"
+                  className={`h-10 rounded-lg flex items-center justify-center cursor-pointer border transition ${
+                    tool === "arrow_both"
+                      ? "bg-blue-100 border-blue-400"
+                      : "bg-white border-transparent hover:bg-blue-50 hover:border-blue-300"
+                  }`}
+                >
+                  <svg viewBox="0 0 32 20" className="w-6 h-5">
+                    <line x1="6" y1="15" x2="26" y2="5" stroke="#334155" strokeWidth="1.6" />
+                    <polygon points="28,4 21,5 25,9" fill="#334155" />
+                    <polygon points="4,16 11,15 7,11" fill="#334155" />
+                  </svg>
+                </button>
+              </div>
+              {tool !== "select" && tool !== "delete" && (
+                <p className="mt-2 text-[10px] text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2 py-1">
+                  {connectStartId
+                    ? "Klik simbol tujuan untuk menghubungkan."
+                    : "Klik simbol asal, lalu klik simbol tujuan."}
+                </p>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* LEMBAR KERJA KERTAS GRID KOTAK PUTIH ALA DRAW.IO */}
         <div
           ref={scrollRef}
-          className="flex-1 overflow-auto bg-slate-100 relative"
-          style={{
-            backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)",
-            backgroundSize: "18px 18px",
-          }}
+          className="flex-1 overflow-auto bg-[#eceff1] p-4 sm:p-6 relative"
         >
           <div
             ref={canvasRef}
@@ -520,12 +708,19 @@ export default function DiagramEditorCanvas({
               if (e.target === e.currentTarget) {
                 setSelectedNodeId(null);
                 setSelectedEdgeId(null);
+                if (editingNodeId) commitInlineNode();
+                if (editingEdgeId) commitInlineEdge();
               }
             }}
             style={{
               width: CANVAS_W * zoom,
               height: CANVAS_H * zoom,
               position: "relative",
+              backgroundColor: "#ffffff",
+              boxShadow: "0 1px 6px rgba(15, 23, 42, 0.12)",
+              backgroundImage:
+                "linear-gradient(to right, #e2e8f0 1px, transparent 1px), linear-gradient(to bottom, #e2e8f0 1px, transparent 1px)",
+              backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
             }}
           >
             <div
@@ -537,7 +732,7 @@ export default function DiagramEditorCanvas({
                 position: "relative",
               }}
             >
-              {/* SVG LAYER: KONEKTOR / GARIS */}
+              {/* SVG LAYER: PANAH & GARIS (DOUBLE KLIK UNTUK EDIT TEKS PANAH) */}
               <svg
                 width={CANVAS_W}
                 height={CANVAS_H}
@@ -545,15 +740,26 @@ export default function DiagramEditorCanvas({
               >
                 <defs>
                   <marker
-                    id="diag-arrow"
+                    id="dio-arrow-end"
                     viewBox="0 0 10 10"
                     refX="9"
                     refY="5"
                     markerWidth="7"
                     markerHeight="7"
-                    orient="auto-start-reverse"
+                    orient="auto"
                   >
-                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155" />
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e293b" />
+                  </marker>
+                  <marker
+                    id="dio-arrow-start"
+                    viewBox="0 0 10 10"
+                    refX="1"
+                    refY="5"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto"
+                  >
+                    <path d="M 10 1 L 0 5 L 10 9 z" fill="#1e293b" />
                   </marker>
                 </defs>
 
@@ -583,26 +789,37 @@ export default function DiagramEditorCanvas({
                           setSelectedNodeId(null);
                         }
                       }}
+                      onDoubleClick={(ev) => {
+                        ev.stopPropagation();
+                        handleEdgeDoubleClick(edge);
+                      }}
                     >
-                      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={14} />
+                      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={16} />
                       <line
                         x1={x1}
                         y1={y1}
                         x2={x2}
                         y2={y2}
-                        stroke={isSel ? "#4f46e5" : "#334155"}
-                        strokeWidth={isSel ? 3 : 2}
+                        stroke={isSel ? "#2563eb" : "#1e293b"}
+                        strokeWidth={isSel ? 2.6 : 1.7}
                         strokeDasharray={edge.style === "dashed" ? "6 4" : undefined}
-                        markerEnd={edge.arrow === "end" || edge.arrow === "both" ? "url(#diag-arrow)" : undefined}
+                        markerEnd={
+                          edge.arrow === "end" || edge.arrow === "both"
+                            ? "url(#dio-arrow-end)"
+                            : undefined
+                        }
+                        markerStart={
+                          edge.arrow === "both" ? "url(#dio-arrow-start)" : undefined
+                        }
                       />
-                      {edge.label && (
+                      {edge.label && editingEdgeId !== edge.id && (
                         <g>
                           <rect
-                            x={mx - Math.max(24, edge.label.length * 4)}
+                            x={mx - Math.max(22, edge.label.length * 4)}
                             y={my - 11}
-                            width={Math.max(48, edge.label.length * 8)}
+                            width={Math.max(44, edge.label.length * 8)}
                             height={20}
-                            rx={4}
+                            rx={3}
                             fill="#ffffff"
                             stroke="#cbd5e1"
                           />
@@ -623,12 +840,47 @@ export default function DiagramEditorCanvas({
                 })}
               </svg>
 
-              {/* LAYER SHAPES */}
+              {/* INPUT INLINE EDIT TEKS PANAH SAAT DOUBLE KLIK */}
+              {editingEdgeId &&
+                (() => {
+                  const ed = edges.find((e) => e.id === editingEdgeId);
+                  if (!ed) return null;
+                  const s = nodes.find((n) => n.id === ed.sourceId);
+                  const t = nodes.find((n) => n.id === ed.targetId);
+                  if (!s || !t) return null;
+                  const mx = (s.x + s.w / 2 + t.x + t.w / 2) / 2;
+                  const my = (s.y + s.h / 2 + t.y + t.h / 2) / 2;
+                  return (
+                    <input
+                      autoFocus
+                      type="text"
+                      value={inlineText}
+                      onChange={(e) => setInlineText(e.target.value)}
+                      onBlur={commitInlineEdge}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitInlineEdge();
+                        if (e.key === "Escape") setEditingEdgeId(null);
+                      }}
+                      placeholder="Label panah..."
+                      style={{
+                        position: "absolute",
+                        left: mx - 60,
+                        top: my - 13,
+                        width: 120,
+                        zIndex: 30,
+                      }}
+                      className="px-2 py-0.5 text-center text-xs font-semibold bg-white border-2 border-blue-500 rounded shadow-md focus:outline-none text-slate-900"
+                    />
+                  );
+                })()}
+
+              {/* LAYER SIMBOL (DOUBLE KLIK UNTUK EDIT TEKS LANGSUNG DI TEMPAT) */}
               {nodes.map((node) => {
                 const isContainer =
                   node.shape === "act_swimlane" || node.shape === "uc_system";
                 const isActor = node.shape === "uc_actor";
                 const isConnectStart = connectStartId === node.id;
+                const isEditing = editingNodeId === node.id;
 
                 return (
                   <div
@@ -640,6 +892,10 @@ export default function DiagramEditorCanvas({
                       e.stopPropagation();
                       handleNodeClick(node);
                     }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      handleNodeDoubleClick(node);
+                    }}
                     style={{
                       position: "absolute",
                       left: node.x,
@@ -647,7 +903,7 @@ export default function DiagramEditorCanvas({
                       width: node.w,
                       height: node.h,
                       touchAction: "none",
-                      zIndex: isContainer ? 1 : 5,
+                      zIndex: isEditing ? 30 : isContainer ? 1 : 5,
                     }}
                     className={`select-none ${
                       readOnly
@@ -655,214 +911,55 @@ export default function DiagramEditorCanvas({
                         : tool === "select"
                         ? "cursor-grab active:cursor-grabbing"
                         : "cursor-pointer"
-                    } ${isConnectStart ? "ring-2 ring-emerald-500 rounded-lg" : ""}`}
+                    } ${isConnectStart ? "ring-2 ring-blue-500 rounded" : ""}`}
                   >
                     {renderShapeVisual(node)}
+
                     {node.shape !== "act_initial" &&
                       node.shape !== "act_final" &&
                       node.shape !== "act_fork" && (
                         <div
-                          className={`absolute inset-0 flex px-2 text-center pointer-events-none ${
+                          className={`absolute inset-0 flex px-2 text-center ${
+                            isEditing ? "pointer-events-auto" : "pointer-events-none"
+                          } ${
                             isContainer
-                              ? "items-start justify-center pt-1.5"
+                              ? "items-start justify-center pt-1"
                               : isActor
                               ? "items-end justify-center pb-0.5"
                               : "items-center justify-center"
                           }`}
                         >
-                          <span
-                            className={`text-[11px] font-bold text-slate-900 leading-tight break-words ${
-                              node.shape === "erd_key_attribute" ? "underline" : ""
-                            }`}
-                          >
-                            {node.label}
-                          </span>
+                          {isEditing ? (
+                            <input
+                              autoFocus
+                              type="text"
+                              value={inlineText}
+                              onChange={(e) => setInlineText(e.target.value)}
+                              onBlur={commitInlineNode}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") commitInlineNode();
+                                if (e.key === "Escape") setEditingNodeId(null);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="w-full max-w-[92%] px-1.5 py-0.5 text-center text-[11px] font-semibold bg-white border-2 border-blue-500 rounded shadow focus:outline-none text-slate-900"
+                            />
+                          ) : (
+                            <span
+                              className={`text-[11px] font-semibold text-slate-900 leading-tight break-words ${
+                                node.shape === "erd_key_attribute" ? "underline" : ""
+                              }`}
+                            >
+                              {node.label}
+                            </span>
+                          )}
                         </div>
                       )}
                   </div>
                 );
               })}
-
-              {nodes.length === 0 && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="bg-white/90 border border-slate-200 rounded-2xl px-6 py-4 text-center shadow-xs max-w-md">
-                    <p className="text-sm font-bold text-slate-700">
-                      Kanvas Diagram ({PALETTES[kind].title})
-                    </p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      {readOnly
-                        ? "Mahasiswa belum menambahkan elemen diagram."
-                        : "Klik tombol simbol di atas untuk menambahkan elemen, geser untuk menata posisi, lalu hubungkan dengan Panah / Garis."}
-                    </p>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         </div>
-
-        {/* PANEL PROPERTI KANAN (EDIT LABEL / UKURAN / KARDINALITAS) */}
-        {!readOnly && (selectedNode || selectedEdge) && (
-          <div className="w-56 bg-white border-l border-slate-200 p-3 space-y-3 overflow-y-auto shrink-0 text-xs">
-            {selectedNode && (
-              <>
-                <p className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
-                  Properti Elemen
-                </p>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Teks / Label
-                  </label>
-                  <input
-                    type="text"
-                    value={selectedNode.label}
-                    onChange={(e) =>
-                      emit({
-                        nodes: nodes.map((n) =>
-                          n.id === selectedNode.id ? { ...n, label: e.target.value } : n
-                        ),
-                      })
-                    }
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">Lebar</label>
-                    <input
-                      type="number"
-                      min={24}
-                      max={600}
-                      value={selectedNode.w}
-                      onChange={(e) =>
-                        emit({
-                          nodes: nodes.map((n) =>
-                            n.id === selectedNode.id
-                              ? { ...n, w: Math.max(24, Number(e.target.value) || n.w) }
-                              : n
-                          ),
-                        })
-                      }
-                      className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-600 mb-1">Tinggi</label>
-                    <input
-                      type="number"
-                      min={10}
-                      max={600}
-                      value={selectedNode.h}
-                      onChange={(e) =>
-                        emit({
-                          nodes: nodes.map((n) =>
-                            n.id === selectedNode.id
-                              ? { ...n, h: Math.max(10, Number(e.target.value) || n.h) }
-                              : n
-                          ),
-                        })
-                      }
-                      className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[11px] text-slate-600 mb-1">Warna</label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {["#dbeafe", "#dcfce7", "#fef3c7", "#f3e8ff", "#fee2e2", "#f8fafc"].map(
-                      (c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() =>
-                            emit({
-                              nodes: nodes.map((n) =>
-                                n.id === selectedNode.id ? { ...n, fill: c } : n
-                              ),
-                            })
-                          }
-                          style={{ backgroundColor: c }}
-                          className={`w-6 h-6 rounded-md border cursor-pointer ${
-                            selectedNode.fill === c ? "border-indigo-600 ring-2 ring-indigo-300" : "border-slate-300"
-                          }`}
-                        />
-                      )
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    emit({
-                      nodes: nodes.filter((n) => n.id !== selectedNode.id),
-                      edges: edges.filter(
-                        (e) => e.sourceId !== selectedNode.id && e.targetId !== selectedNode.id
-                      ),
-                    });
-                    setSelectedNodeId(null);
-                  }}
-                  className="w-full py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-semibold cursor-pointer"
-                >
-                  Hapus Elemen
-                </button>
-              </>
-            )}
-
-            {selectedEdge && (
-              <>
-                <p className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
-                  Properti Garis / Relasi
-                </p>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Label / Kardinalitas
-                  </label>
-                  <input
-                    type="text"
-                    value={selectedEdge.label || ""}
-                    onChange={(e) =>
-                      emit({
-                        edges: edges.map((ed) =>
-                          ed.id === selectedEdge.id ? { ...ed, label: e.target.value } : ed
-                        ),
-                      })
-                    }
-                    placeholder="Contoh: Ya / 1..N / <<include>>"
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {["Ya", "Tidak", "1", "N", "1..*", "<<include>>", "<<extend>>"].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() =>
-                        emit({
-                          edges: edges.map((ed) =>
-                            ed.id === selectedEdge.id ? { ...ed, label: preset } : ed
-                          ),
-                        })
-                      }
-                      className="px-2 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-[10px] font-mono cursor-pointer"
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    emit({ edges: edges.filter((ed) => ed.id !== selectedEdge.id) });
-                    setSelectedEdgeId(null);
-                  }}
-                  className="w-full py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-semibold cursor-pointer"
-                >
-                  Hapus Garis
-                </button>
-              </>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

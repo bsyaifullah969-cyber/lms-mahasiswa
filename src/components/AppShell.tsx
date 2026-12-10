@@ -40,7 +40,10 @@ export default function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const isLabPage = pathname.endsWith("/lab") || pathname.endsWith("/diagram");
+  const isLabPage =
+    pathname.endsWith("/lab") ||
+    pathname.endsWith("/diagram") ||
+    pathname.endsWith("/take");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(isLabPage);
 
@@ -88,9 +91,13 @@ export default function AppShell({
     router.refresh();
   }
 
-  // Otomatis minimize sidebar saat masuk ke modul praktikum (/lab atau /diagram)
+  // Otomatis minimize sidebar saat masuk ke modul praktikum (/lab, /diagram) atau ujian (/take)
   useEffect(() => {
-    if (pathname.endsWith("/lab") || pathname.endsWith("/diagram")) {
+    if (
+      pathname.endsWith("/lab") ||
+      pathname.endsWith("/diagram") ||
+      pathname.endsWith("/take")
+    ) {
       setSidebarCollapsed(true);
     }
   }, [pathname]);
