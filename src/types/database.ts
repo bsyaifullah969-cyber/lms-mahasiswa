@@ -148,6 +148,7 @@ export interface DiagramData {
   kind: DiagramKind;
   nodes: DiagramNode[];
   edges: DiagramEdge[];
+  mxXml?: string;
 }
 
 export type NetDeviceType =

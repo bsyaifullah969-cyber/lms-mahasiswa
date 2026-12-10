@@ -335,11 +335,12 @@ export default function QuizTakerClient({
     };
 
     const handleWindowBlur = () => {
-      // Delay 350ms + cek grace period agar pop-up izin/notifikasi fullscreen browser tidak memicu false-positive
+      // Delay 350ms + cek grace period & iframe aktif agar klik di dalam editor Draw.io tidak memicu false-positive
       if (isInGracePeriod()) return;
       if (blurTimeoutRef.current) clearTimeout(blurTimeoutRef.current);
       blurTimeoutRef.current = setTimeout(() => {
         if (isInGracePeriod()) return;
+        if (document.activeElement?.tagName === "IFRAME") return;
         if (!document.hasFocus() && !document.hidden) {
           recordViolationStart(
             "window_blur",
@@ -1416,6 +1417,7 @@ export default function QuizTakerClient({
               ) : currentQuestion.type === "diagram_sim" ? (
                 <div className="space-y-2 select-text">
                   <DiagramEditorCanvas
+                    key={currentQuestion.id}
                     value={parseDiagramJson(answers[currentQuestion.id])}
                     onChange={(nextDiag) =>
                       setAnswers((prev) => ({
@@ -1426,7 +1428,7 @@ export default function QuizTakerClient({
                     heightClass="h-[calc(100vh-16rem)] min-h-[560px]"
                   />
                   <p className="text-[11px] text-slate-500">
-                    * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas di atas, lalu klik Simpan &amp; Next.
+                    * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas Draw.io di atas, lalu klik Simpan &amp; Next.
                   </p>
                 </div>
               ) : currentQuestion.type === "cisco_sim" ? (
