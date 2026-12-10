@@ -88,8 +88,11 @@ export default function QuizTakerClient({
   const getQuestionTimeLimit = useCallback(
     (q: Question | undefined) => {
       if (!q) return mcSeconds;
+      if (q.time_limit_seconds && q.time_limit_seconds > 0) {
+        return q.time_limit_seconds;
+      }
       if (q.type === "cisco_sim" || q.type === "diagram_sim") {
-        return Math.max(essaySeconds, 300);
+        return essaySeconds;
       }
       return q.type === "essay" ? essaySeconds : mcSeconds;
     },
@@ -111,7 +114,11 @@ export default function QuizTakerClient({
   const [questionTimers, setQuestionTimers] = useState<Record<string, number>>(() => {
     const map: Record<string, number> = {};
     questions.forEach((q) => {
-      map[q.id] = q.type === "essay" ? essaySeconds : mcSeconds;
+      if (q.time_limit_seconds && q.time_limit_seconds > 0) {
+        map[q.id] = q.time_limit_seconds;
+      } else {
+        map[q.id] = q.type === "multiple_choice" ? mcSeconds : essaySeconds;
+      }
     });
     return map;
   });

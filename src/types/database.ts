@@ -261,6 +261,7 @@ export interface Question {
   correct_option: string | null;
   reference_answer?: string | null;
   points: number;
+  time_limit_seconds?: number | null;
   order_index: number;
   created_at: string;
 }

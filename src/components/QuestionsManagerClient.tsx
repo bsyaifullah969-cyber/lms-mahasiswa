@@ -24,6 +24,7 @@ import {
   X,
   Camera,
   CameraOff,
+  Clock,
 } from "lucide-react";
 
 interface Props {
@@ -101,10 +102,20 @@ export default function QuestionsManagerClient({
     router.refresh();
   }
 
+  // Default waktu per soal mengikuti pengaturan waktu saat pembuatan assessment
+  function getDefaultSecondsForType(qType: QuestionType): number {
+    const mcSec = Math.max(10, assessment.mc_seconds ?? 60);
+    const essaySec = Math.max(15, assessment.essay_seconds ?? 180);
+    return qType === "multiple_choice" ? mcSec : essaySec;
+  }
+
   // State Form Tambah Soal Manual
   const [type, setType] = useState<QuestionType>("multiple_choice");
   const [questionText, setQuestionText] = useState("");
   const [points, setPoints] = useState("10");
+  const [timeLimitSeconds, setTimeLimitSeconds] = useState<string>(() =>
+    String(Math.max(10, assessment.mc_seconds ?? 60))
+  );
   const [optA, setOptA] = useState("");
   const [optB, setOptB] = useState("");
   const [optC, setOptC] = useState("");
@@ -123,6 +134,7 @@ export default function QuestionsManagerClient({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editPoints, setEditPoints] = useState("10");
+  const [editTimeSeconds, setEditTimeSeconds] = useState("60");
   const [editOptA, setEditOptA] = useState("");
   const [editOptB, setEditOptB] = useState("");
   const [editOptC, setEditOptC] = useState("");
@@ -156,6 +168,11 @@ export default function QuestionsManagerClient({
       return;
     }
 
+    const parsedTimeSec = Math.max(
+      5,
+      Number(timeLimitSeconds) || getDefaultSecondsForType(type)
+    );
+
     const { data, error } = await supabase
       .from("questions")
       .insert({
@@ -166,6 +183,7 @@ export default function QuestionsManagerClient({
         correct_option: type === "multiple_choice" ? correctOption : null,
         reference_answer: type === "essay" ? referenceAnswer.trim() || null : null,
         points: Number(points) || 10,
+        time_limit_seconds: parsedTimeSec,
         order_index: questions.length + 1,
       })
       .select()
@@ -185,6 +203,7 @@ export default function QuestionsManagerClient({
     setOptD("");
     setCorrectOption("A");
     setReferenceAnswer("");
+    setTimeLimitSeconds(String(getDefaultSecondsForType(type)));
     router.refresh();
   }
 
@@ -411,6 +430,7 @@ export default function QuestionsManagerClient({
       ].filter((o) => o.text.length > 0),
       correct_option: r.pilihanBenar,
       points: r.poin,
+      time_limit_seconds: getDefaultSecondsForType("multiple_choice"),
       order_index: baseIndex + idx + 1,
     }));
 
@@ -436,6 +456,13 @@ export default function QuestionsManagerClient({
     setEditingId(q.id);
     setEditText(q.question_text);
     setEditPoints(String(q.points));
+    setEditTimeSeconds(
+      String(
+        q.time_limit_seconds && q.time_limit_seconds > 0
+          ? q.time_limit_seconds
+          : getDefaultSecondsForType(q.type)
+      )
+    );
     setEditReferenceAnswer(q.reference_answer || "");
     if (q.type === "multiple_choice") {
       const getOpt = (key: string) =>
@@ -481,6 +508,10 @@ export default function QuestionsManagerClient({
       .update({
         question_text: editText.trim(),
         points: Math.max(1, Number(editPoints) || 10),
+        time_limit_seconds: Math.max(
+          5,
+          Number(editTimeSeconds) || getDefaultSecondsForType(q.type)
+        ),
         options: updatedOptions,
         correct_option: q.type === "multiple_choice" ? editCorrect : null,
         reference_answer: q.type === "essay" ? editReferenceAnswer.trim() || null : null,
@@ -770,14 +801,18 @@ export default function QuestionsManagerClient({
           Tambah Soal Manual (Pilihan Ganda / Essay)
         </h2>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               Tipe Soal
             </label>
             <select
               value={type}
-              onChange={(e) => setType(e.target.value as QuestionType)}
+              onChange={(e) => {
+                const nextType = e.target.value as QuestionType;
+                setType(nextType);
+                setTimeLimitSeconds(String(getDefaultSecondsForType(nextType)));
+              }}
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
             >
               <option value="multiple_choice">Pilihan Ganda (Nilai Otomatis)</option>
@@ -800,6 +835,24 @@ export default function QuestionsManagerClient({
               onChange={(e) => setPoints(e.target.value)}
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Waktu Per Soal (detik)
+            </label>
+            <input
+              type="number"
+              required
+              min={5}
+              max={7200}
+              value={timeLimitSeconds}
+              onChange={(e) => setTimeLimitSeconds(e.target.value)}
+              className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+            />
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Default assessment: {getDefaultSecondsForType(type)} detik
+            </p>
           </div>
         </div>
 
@@ -914,21 +967,41 @@ export default function QuestionsManagerClient({
                 {isEditing ? (
                   /* MODE EDIT SOAL (PG MAUPUN ESSAY) */
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-indigo-700 uppercase">
                         Edit Soal #{index + 1} (
-                        {q.type === "multiple_choice" ? "Pilihan Ganda" : "Essay"})
+                        {q.type === "multiple_choice"
+                          ? "Pilihan Ganda"
+                          : q.type === "cisco_sim"
+                          ? "Simulasi Cisco"
+                          : q.type === "diagram_sim"
+                          ? "Simulasi Draw.io"
+                          : "Essay"}
+                        )
                       </span>
-                      <div className="flex items-center gap-2">
-                        <label className="text-xs text-slate-600">Poin:</label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={100}
-                          value={editPoints}
-                          onChange={(e) => setEditPoints(e.target.value)}
-                          className="w-20 px-2.5 py-1 rounded-lg border border-slate-300 text-xs"
-                        />
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex items-center gap-1.5">
+                          <label className="text-xs text-slate-600">Poin:</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={editPoints}
+                            onChange={(e) => setEditPoints(e.target.value)}
+                            className="w-20 px-2.5 py-1 rounded-lg border border-slate-300 text-xs"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <label className="text-xs text-slate-600">Waktu (dtk):</label>
+                          <input
+                            type="number"
+                            min={5}
+                            max={7200}
+                            value={editTimeSeconds}
+                            onChange={(e) => setEditTimeSeconds(e.target.value)}
+                            className="w-24 px-2.5 py-1 rounded-lg border border-slate-300 text-xs"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1043,6 +1116,10 @@ export default function QuestionsManagerClient({
                               <>
                                 <ListChecks className="w-3 h-3" /> Pilihan Ganda
                               </>
+                            ) : q.type === "cisco_sim" ? (
+                              <>Simulasi Cisco</>
+                            ) : q.type === "diagram_sim" ? (
+                              <>Simulasi Draw.io</>
                             ) : (
                               <>
                                 <AlignLeft className="w-3 h-3" /> Essay
@@ -1051,6 +1128,13 @@ export default function QuestionsManagerClient({
                           </span>
                           <span className="text-xs font-semibold text-emerald-700">
                             {q.points} poin
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-xs font-semibold">
+                            <Clock className="w-3 h-3" />
+                            {q.time_limit_seconds && q.time_limit_seconds > 0
+                              ? q.time_limit_seconds
+                              : getDefaultSecondsForType(q.type)}{" "}
+                            dtk
                           </span>
                         </div>
                         <p className="text-sm font-medium text-slate-900 whitespace-pre-wrap pt-1">
