@@ -281,6 +281,7 @@ export interface ActivityLogEntry {
     | "looking_down"
     | "phone_detected"
     | "camera_off"
+    | "ai_agent_detected"
     | "quiz_started"
     | "quiz_submitted";
   timestamp: string;

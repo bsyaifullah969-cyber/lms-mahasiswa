@@ -681,6 +681,16 @@ export default function AssessmentResultsClient({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2.5">
+                        {/* Badge Deteksi Agent AI / Honeypot */}
+                        {(at.activity_logs || []).some(
+                          (l) => l.event === "ai_agent_detected"
+                        ) && (
+                          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border bg-red-600 border-red-700 text-white shadow-xs">
+                            <Bot className="w-4 h-4" />
+                            Agent AI Terdeteksi!
+                          </div>
+                        )}
+
                         {/* Badge Deteksi Pindah Halaman & Detik */}
                         <div
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
@@ -871,7 +881,8 @@ export default function AssessmentResultsClient({
                                   log.event === "face_mismatch" ||
                                   log.event === "looking_down" ||
                                   log.event === "phone_detected" ||
-                                  log.event === "camera_off";
+                                  log.event === "camera_off" ||
+                                  log.event === "ai_agent_detected";
                                 return (
                                   <div
                                     key={i}
@@ -904,6 +915,8 @@ export default function AssessmentResultsClient({
                                             ? "📱 Kamera AI: Indikasi Memotret Layar / HP / >1 Wajah"
                                             : log.event === "camera_off"
                                             ? "🎥 Kamera AI: Kamera Mati / Tertutup"
+                                            : log.event === "ai_agent_detected"
+                                            ? "🤖 KEAMANAN: Agent AI / Honeypot / Input Sintetis Terdeteksi!"
                                             : log.event === "tab_returned"
                                             ? "↩️ Kembali ke Halaman Soal"
                                             : log.event === "quiz_started"

@@ -94,6 +94,28 @@ export async function detectRemoteEnvironment(): Promise<RemoteCheckResult> {
     reasons.push("Browser berjalan dalam mode headless / remote.");
   }
 
+  // 1b. Deteksi Chrome DevTools Protocol (CDP) / Browser Agent (Antigravity, Puppeteer CDP, Extension Agent)
+  // Saat CDP Runtime.enable aktif atau DevTools terbuka, V8 akan mengevaluasi getter `stack` pada Error saat dipanggil di console.debug.
+  try {
+    let cdpDetected = false;
+    const errProbe = new Error();
+    Object.defineProperty(errProbe, "stack", {
+      get() {
+        cdpDetected = true;
+        return "";
+      },
+    });
+    // eslint-disable-next-line no-console
+    console.debug(errProbe);
+    if (cdpDetected) {
+      reasons.push(
+        "Terdeteksi koneksi Chrome DevTools Protocol (CDP) / Agent AI Browser aktif."
+      );
+    }
+  } catch {
+    // ignore
+  }
+
   // 2. Deteksi Remote Desktop / Virtual GPU lewat WebGL Renderer
   try {
     const canvas = document.createElement("canvas");
