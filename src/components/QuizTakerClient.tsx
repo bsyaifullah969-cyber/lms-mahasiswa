@@ -9,6 +9,7 @@ import {
   generateAiExplanation,
 } from "@/lib/aiDetector";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import RemoteCheckBanner from "@/components/RemoteCheckBanner";
 import {
   captureLmsPageScreenshot,
   ensureCameraStream,
@@ -84,6 +85,7 @@ export default function QuizTakerClient({
   );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(false);
 
   const getQuestionTimeLimit = useCallback(
     (q: Question | undefined) => {
@@ -154,6 +156,9 @@ export default function QuizTakerClient({
     maxScore: number;
     hasEssay: boolean;
   } | null>(null);
+  const [geminiGrades, setGeminiGrades] = useState<
+    Record<string, { score: number; feedback: string }>
+  >({});
 
   // Timer Total Ujian
   const durationSec = (assessment.duration_minutes || 60) * 60;
@@ -534,6 +539,43 @@ export default function QuizTakerClient({
     let hasEssay = false;
     const maxScore = orderedQuestions.reduce((sum, q) => sum + q.points, 0);
 
+    // Jika ada soal essay, panggil Gemini AI (/api/ai/grade-essay) yang juga mengacu ke laporan proyek kelompok bila ditautkan
+    const essayItems = orderedQuestions
+      .filter((q) => q.type === "essay")
+      .map((q) => ({
+        questionId: q.id,
+        questionText: q.question_text,
+        referenceAnswer: q.reference_answer || null,
+        studentAnswer: answersRef.current[q.id] || "",
+        maxPoints: q.points,
+      }));
+
+    const geminiResultMap: Record<string, { score: number; feedback: string }> = {};
+    if (essayItems.length > 0) {
+      try {
+        const gRes = await fetch("/api/ai/grade-essay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assessmentId: assessment.id,
+            studentId: profile.id,
+            items: essayItems,
+            persistToDb: false,
+          }),
+        });
+        if (gRes.ok) {
+          const gData = (await gRes.json()) as {
+            results?: { questionId: string; score: number; feedback: string }[];
+          };
+          for (const r of gData.results || []) {
+            geminiResultMap[r.questionId] = { score: r.score, feedback: r.feedback };
+          }
+        }
+      } catch {
+        // Fallback ke skor lokal
+      }
+    }
+
     const answerRows = orderedQuestions.map((q) => {
       const val = answersRef.current[q.id] || "";
       if (q.type === "multiple_choice") {
@@ -547,9 +589,23 @@ export default function QuizTakerClient({
           essay_answer: null,
           is_correct: isCorrect,
           points_awarded: pts,
+          ai_feedback: null,
         };
       } else if (q.type === "essay") {
         hasEssay = true;
+        const gHit = geminiResultMap[q.id];
+        if (gHit) {
+          manualScore += gHit.score;
+          return {
+            attempt_id: attemptIdRef.current!,
+            question_id: q.id,
+            selected_option: null,
+            essay_answer: val || null,
+            is_correct: null,
+            points_awarded: gHit.score,
+            ai_feedback: gHit.feedback,
+          };
+        }
         const aiDet = detectAiEssay(val);
         const aiGrade = recommendEssayGrade(
           q.question_text,
@@ -566,6 +622,7 @@ export default function QuizTakerClient({
           essay_answer: val || null,
           is_correct: null,
           points_awarded: aiGrade.recommendedScore,
+          ai_feedback: aiGrade.rationale.join(" "),
         };
       } else {
         // cisco_sim atau diagram_sim (dinilai dosen)
@@ -577,9 +634,14 @@ export default function QuizTakerClient({
           essay_answer: val || null,
           is_correct: null,
           points_awarded: 0,
+          ai_feedback: null,
         };
       }
     });
+
+    if (Object.keys(geminiResultMap).length > 0) {
+      setGeminiGrades(geminiResultMap);
+    }
 
     const totalScore = autoScore + manualScore;
 
@@ -634,7 +696,7 @@ export default function QuizTakerClient({
     setTotalAwaySeconds(awaySecondsRef.current);
     setSubmitted(true);
     setResultSummary({ autoScore, manualScore, totalScore, maxScore, hasEssay });
-  }, [orderedQuestions, setFullscreenGrace, submitted, submitting]);
+  }, [assessment.id, orderedQuestions, profile.id, setFullscreenGrace, submitted, submitting]);
 
   // Pindah ke nomor soal yang sudah dikerjakan untuk KOREKSI (jika sisa waktunya > 0)
   const handleJumpToQuestion = useCallback(
@@ -1038,9 +1100,11 @@ export default function QuizTakerClient({
                   <div className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200 text-xs text-indigo-950 space-y-1">
                     <p className="font-bold text-indigo-800 flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                      Pembahasan AI
+                      Pembahasan &amp; Evaluasi AI {geminiGrades[q.id] ? "(Gemini AI)" : ""}
                     </p>
-                    <p className="leading-relaxed whitespace-pre-wrap">{exp.summary}</p>
+                    <p className="leading-relaxed whitespace-pre-wrap">
+                      {geminiGrades[q.id]?.feedback || exp.summary}
+                    </p>
                   </div>
                 </div>
               );
@@ -1133,17 +1197,27 @@ export default function QuizTakerClient({
             </ul>
           </div>
 
+          {!isTestMode && (
+            <RemoteCheckBanner
+              onStatusChange={(remote) => setIsRemoteBlocked(remote)}
+            />
+          )}
+
           <button
             onClick={handleStartQuiz}
-            disabled={starting || (requireCamera && !cameraReady)}
+            disabled={starting || (!isTestMode && isRemoteBlocked) || (requireCamera && !cameraReady)}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {starting || (requireCamera && !cameraReady) ? (
               <Loader2 className="w-4 h-4 animate-spin" />
+            ) : !isTestMode && isRemoteBlocked ? (
+              <ShieldAlert className="w-4 h-4" />
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            {starting
+            {!isTestMode && isRemoteBlocked
+              ? "Tidak Dapat Memulai — Browser dalam Kondisi Remote"
+              : starting
               ? "Memulai Ujian..."
               : requireCamera && !cameraReady
               ? cameraStatusLabel || "Memproses Data Training Wajah..."

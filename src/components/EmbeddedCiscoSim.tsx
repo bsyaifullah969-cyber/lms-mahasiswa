@@ -24,6 +24,7 @@ import {
   Terminal,
   Sliders,
   X,
+  Plus,
 } from "lucide-react";
 
 interface Props {
@@ -184,6 +185,30 @@ export default function EmbeddedCiscoSim({
   }
 
   const configNode = nodes.find((n) => n.id === configNodeId) || null;
+
+  function handleAddRouterSlot() {
+    if (!configNode || configNode.type !== "router" || readOnly) return;
+    const current = configNode.interfaces || createDefaultRouterInterfaces();
+    if (current.length >= 8) {
+      alert("Maksimal 8 slot FastEthernet pada 1 Router.");
+      return;
+    }
+    const nextName = `fa0/${current.length}`;
+    const updated = [...current, { name: nextName, ip: "", mask: "255.255.255.0", up: false }];
+    emit({
+      nodes: nodes.map((n) => (n.id === configNode.id ? { ...n, interfaces: updated } : n)),
+    });
+  }
+
+  function handleRemoveLastRouterSlot() {
+    if (!configNode || configNode.type !== "router" || readOnly) return;
+    const current = configNode.interfaces || createDefaultRouterInterfaces();
+    if (current.length <= 2) return;
+    const updated = current.slice(0, -1);
+    emit({
+      nodes: nodes.map((n) => (n.id === configNode.id ? { ...n, interfaces: updated } : n)),
+    });
+  }
 
   function handleCliSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -429,7 +454,26 @@ export default function EmbeddedCiscoSim({
             </div>
 
             {inspectorTab === "gui" ? (
-              <div className="p-3 space-y-2 overflow-y-auto">
+              <div className="p-3 space-y-2.5 overflow-y-auto">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                    Nama Perangkat
+                  </label>
+                  <input
+                    type="text"
+                    disabled={readOnly}
+                    value={configNode.label}
+                    onChange={(e) =>
+                      emit({
+                        nodes: nodes.map((n) =>
+                          n.id === configNode.id ? { ...n, label: e.target.value } : n
+                        ),
+                      })
+                    }
+                    className="w-full px-2 py-1 rounded border border-slate-300 text-xs font-semibold"
+                  />
+                </div>
+
                 {(configNode.type === "pc" || configNode.type === "laptop" || configNode.type === "phone" || configNode.type === "server") && (
                   <>
                     {configNode.type !== "server" && !readOnly && (
@@ -446,9 +490,90 @@ export default function EmbeddedCiscoSim({
                     <input type="text" disabled={readOnly} value={configNode.gateway} onChange={(e) => emit({ nodes: nodes.map((n) => n.id === configNode.id ? { ...n, gateway: e.target.value } : n) })} placeholder="Gateway (192.168.1.1)" className="w-full px-2 py-1 rounded border border-slate-300 font-mono text-xs" />
                   </>
                 )}
+
                 {configNode.type === "router" && (
-                  <p className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
-                    Konfigurasi IP Router dilakukan melalui tab <strong>CLI</strong>.
+                  <div className="space-y-2.5 pt-1">
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] space-y-1.5">
+                      <p className="font-bold">Setting IP Router Khusus di CLI</p>
+                      <p>
+                        Tab <strong>Config</strong> digunakan untuk menambah slot{" "}
+                        <strong>FastEthernet</strong>. Konfigurasi IP dilakukan lewat tab{" "}
+                        <strong>CLI</strong>.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setInspectorTab("cli")}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold cursor-pointer"
+                      >
+                        <Terminal className="w-3 h-3" /> Buka CLI Router
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <p className="font-bold text-slate-700 uppercase text-[10px]">
+                          Slot FastEthernet ({(configNode.interfaces || []).length}/8)
+                        </p>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={handleAddRouterSlot}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" /> Tambah Slot
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {(configNode.interfaces || createDefaultRouterInterfaces()).map((iface) => (
+                          <div
+                            key={iface.name}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between"
+                          >
+                            <div>
+                              <p className="font-mono font-bold text-slate-800 text-[11px]">
+                                FastEthernet {iface.name.replace("fa", "")} ({iface.name})
+                              </p>
+                              <p className="font-mono text-[10px] text-slate-500">
+                                IP: {iface.ip || "unassigned"}
+                              </p>
+                            </div>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                                iface.up
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-red-100 text-red-700"
+                              }`}
+                            >
+                              {iface.up ? "UP" : "DOWN"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {!readOnly && (configNode.interfaces || []).length > 2 && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveLastRouterSlot}
+                          className="w-full py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-[10px] font-semibold cursor-pointer"
+                        >
+                          Hapus Slot Terakhir (
+                          {
+                            (configNode.interfaces || [])[
+                              (configNode.interfaces || []).length - 1
+                            ]?.name
+                          }
+                          )
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {(configNode.type === "switch" || configNode.type === "ap") && (
+                  <p className="text-[11px] text-slate-500 italic bg-slate-50 p-2 rounded-lg border border-slate-200">
+                    Perangkat Layer 2 meneruskan frame secara otomatis ke perangkat yang terhubung dengan kabel yang valid.
                   </p>
                 )}
               </div>

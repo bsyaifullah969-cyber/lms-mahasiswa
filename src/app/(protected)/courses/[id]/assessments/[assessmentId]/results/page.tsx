@@ -4,8 +4,10 @@ import { createClient } from "@/lib/supabase/server";
 import AssessmentResultsClient from "@/components/AssessmentResultsClient";
 import type {
   Assessment,
+  AssessmentGroup,
   AssignmentSubmission,
   NetworkLabSubmission,
+  Profile,
   Question,
   QuizAnswer,
   QuizAttempt,
@@ -109,11 +111,31 @@ export default async function AssessmentResultsPage({
       />
     );
   } else {
-    const { data: submissions } = await supabase
-      .from("assignment_submissions")
-      .select("*, student:profiles!assignment_submissions_student_id_fkey(*)")
-      .eq("assessment_id", assessmentId)
-      .order("submitted_at", { ascending: false });
+    const [{ data: submissions }, { data: groupRows }, { data: enrollRows }] =
+      await Promise.all([
+        supabase
+          .from("assignment_submissions")
+          .select("*, student:profiles!assignment_submissions_student_id_fkey(*)")
+          .eq("assessment_id", assessmentId)
+          .order("submitted_at", { ascending: false }),
+        supabase
+          .from("assessment_groups")
+          .select(
+            "*, leader:profiles!assessment_groups_leader_id_fkey(*), members:assessment_group_members(*, student:profiles!assessment_group_members_student_id_fkey(*))"
+          )
+          .eq("assessment_id", assessmentId)
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("enrollments")
+          .select("student:profiles!enrollments_student_id_fkey(*)")
+          .eq("course_id", courseId),
+      ]);
+
+    const enrolledStudents = (
+      (enrollRows || []) as unknown as { student: Profile | null }[]
+    )
+      .map((r) => r.student)
+      .filter((s): s is Profile => !!s);
 
     return (
       <AssessmentResultsClient
@@ -127,6 +149,8 @@ export default async function AssessmentResultsPage({
         initialAnswers={[]}
         initialSubmissions={(submissions as AssignmentSubmission[]) || []}
         initialLabSubmissions={[]}
+        initialGroups={(groupRows as unknown as AssessmentGroup[]) || []}
+        enrolledStudents={enrolledStudents}
       />
     );
   }

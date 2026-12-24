@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import RemoteCheckBanner from "@/components/RemoteCheckBanner";
 import {
   ensureCameraStream,
   sendProctorEvidenceToBackend,
@@ -159,6 +160,7 @@ export default function NetworkSimulatorClient({
 
   // Pisahkan selectedNodeId (highlight di kanvas) vs configNodeId (buka panel konfigurasi via DOUBLE KLIK)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(false);
   const [configNodeId, setConfigNodeId] = useState<string | null>(null);
   const [cableStartId, setCableStartId] = useState<string | null>(null);
   const [pduStartId, setPduStartId] = useState<string | null>(null);
@@ -1547,18 +1549,28 @@ export default function NetworkSimulatorClient({
             />
           )}
 
+          {mode === "student" && (
+            <RemoteCheckBanner
+              onStatusChange={(remote) => setIsRemoteBlocked(remote)}
+            />
+          )}
+
           <button
             type="button"
-            disabled={requireCamera && !cameraReady}
+            disabled={(mode === "student" && isRemoteBlocked) || (requireCamera && !cameraReady)}
             onClick={handleStartLab}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {requireCamera && !cameraReady ? (
               <Loader2 className="w-4 h-4 animate-spin" />
+            ) : mode === "student" && isRemoteBlocked ? (
+              <ShieldAlert className="w-4 h-4" />
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            {requireCamera && !cameraReady
+            {mode === "student" && isRemoteBlocked
+              ? "Tidak Dapat Memulai — Browser dalam Kondisi Remote"
+              : requireCamera && !cameraReady
               ? cameraStatusLabel || "Memproses Data Training Wajah..."
               : "Masuk Layar Penuh & Mulai Praktikum"}
           </button>

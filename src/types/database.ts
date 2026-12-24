@@ -88,6 +88,8 @@ export interface Assessment {
   is_published: boolean;
   shuffle_questions?: boolean;
   require_camera?: boolean;
+  submission_mode?: "individual" | "group";
+  reference_assessment_id?: string | null;
   lab_instructions?: string | null;
   initial_topology?: NetworkTopology | null;
   created_by: string | null;
@@ -317,18 +319,41 @@ export interface QuizAnswer {
   essay_answer: string | null;
   is_correct: boolean | null;
   points_awarded: number;
+  ai_feedback?: string | null;
   question?: Question;
+}
+
+export interface AssessmentGroupMember {
+  id: string;
+  group_id: string;
+  student_id: string;
+  joined_at: string;
+  student?: Profile;
+}
+
+export interface AssessmentGroup {
+  id: string;
+  assessment_id: string;
+  name: string;
+  leader_id: string;
+  created_at: string;
+  leader?: Profile;
+  members?: AssessmentGroupMember[];
 }
 
 export interface AssignmentSubmission {
   id: string;
   assessment_id: string;
   student_id: string;
+  group_id?: string | null;
   file_url: string;
   file_name: string;
+  drive_file_id?: string | null;
+  extracted_text?: string | null;
   notes: string | null;
   submitted_at: string;
   grade: number | null;
   feedback: string | null;
   student?: Profile;
+  group?: AssessmentGroup | null;
 }

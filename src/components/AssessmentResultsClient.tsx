@@ -9,8 +9,10 @@ import DiagramEditorCanvas, { parseDiagramJson } from "@/components/DiagramEdito
 import EmbeddedCiscoSim, { parseTopologyJson } from "@/components/EmbeddedCiscoSim";
 import type {
   Assessment,
+  AssessmentGroup,
   AssignmentSubmission,
   NetworkLabSubmission,
+  Profile,
   Question,
   QuizAnswer,
   QuizAttempt,
@@ -37,6 +39,9 @@ import {
   Terminal,
   Camera,
   X,
+  Users,
+  Crown,
+  Plus,
 } from "lucide-react";
 
 interface Props {
@@ -50,6 +55,8 @@ interface Props {
   initialAnswers: QuizAnswer[];
   initialSubmissions: AssignmentSubmission[];
   initialLabSubmissions: NetworkLabSubmission[];
+  initialGroups?: AssessmentGroup[];
+  enrolledStudents?: Profile[];
 }
 
 export default function AssessmentResultsClient({
@@ -63,6 +70,8 @@ export default function AssessmentResultsClient({
   initialAnswers,
   initialSubmissions,
   initialLabSubmissions,
+  initialGroups = [],
+  enrolledStudents = [],
 }: Props) {
   const router = useRouter();
   const [attempts, setAttempts] = useState<QuizAttempt[]>(initialAttempts);
@@ -73,6 +82,118 @@ export default function AssessmentResultsClient({
   const [showTestAttempts, setShowTestAttempts] = useState<boolean>(true);
   const [essayScores, setEssayScores] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [geminiGradingId, setGeminiGradingId] = useState<string | null>(null);
+
+  // State Kelola Kelompok (Penugasan Kelompok: Dosen pilih Ketua Kelompok)
+  const [groups, setGroups] = useState<AssessmentGroup[]>(initialGroups);
+  const [newGroupName, setNewGroupName] = useState<string>(
+    `Kelompok ${initialGroups.length + 1}`
+  );
+  const [newGroupLeaderId, setNewGroupLeaderId] = useState<string>("");
+  const [groupSaving, setGroupSaving] = useState(false);
+
+  async function handleCreateGroup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newGroupName.trim() || !newGroupLeaderId) {
+      alert("Nama kelompok dan Ketua Kelompok wajib dipilih.");
+      return;
+    }
+    setGroupSaving(true);
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("assessment_groups")
+      .insert({
+        assessment_id: assessment.id,
+        name: newGroupName.trim(),
+        leader_id: newGroupLeaderId,
+      })
+      .select(
+        "*, leader:profiles!assessment_groups_leader_id_fkey(*), members:assessment_group_members(*, student:profiles!assessment_group_members_student_id_fkey(*))"
+      )
+      .single();
+    setGroupSaving(false);
+    if (error) {
+      alert("Gagal membuat kelompok: " + error.message);
+      return;
+    }
+    const created = data as unknown as AssessmentGroup;
+    setGroups((prev) => [...prev, created]);
+    setNewGroupName(`Kelompok ${groups.length + 2}`);
+    setNewGroupLeaderId("");
+    router.refresh();
+  }
+
+  async function handleDeleteGroup(groupId: string) {
+    if (!confirm("Hapus kelompok ini beserta daftar anggotanya?")) return;
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessment_groups")
+      .delete()
+      .eq("id", groupId);
+    if (error) {
+      alert("Gagal menghapus kelompok: " + error.message);
+      return;
+    }
+    setGroups((prev) => prev.filter((g) => g.id !== groupId));
+    router.refresh();
+  }
+
+  async function handleGeminiGradeSingle(
+    attempt: QuizAttempt,
+    question: Question,
+    ans: QuizAnswer | undefined
+  ) {
+    if (!ans) {
+      alert("Mahasiswa belum memiliki rekaman jawaban untuk soal ini.");
+      return;
+    }
+    const key = `${attempt.id}_${question.id}`;
+    setGeminiGradingId(key);
+    try {
+      const res = await fetch("/api/ai/grade-essay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assessmentId: assessment.id,
+          studentId: attempt.student_id,
+          attemptId: attempt.id,
+          persistToDb: true,
+          items: [
+            {
+              answerId: ans.id,
+              questionId: question.id,
+              questionText: question.question_text,
+              referenceAnswer: question.reference_answer || null,
+              studentAnswer: ans.essay_answer || "",
+              maxPoints: question.points,
+            },
+          ],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Gagal mengoreksi dengan Gemini AI.");
+        setGeminiGradingId(null);
+        return;
+      }
+      const graded = data.results?.[0];
+      if (graded) {
+        setEssayScores((prev) => ({ ...prev, [key]: String(graded.score) }));
+        setAnswers((prev) =>
+          prev.map((a) =>
+            a.id === ans.id
+              ? { ...a, points_awarded: graded.score, ai_feedback: graded.feedback }
+              : a
+          )
+        );
+        router.refresh();
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Error koneksi Gemini AI.");
+    } finally {
+      setGeminiGradingId(null);
+    }
+  }
 
   // State Kesempatan Quiz Global
   const [maxAttempts, setMaxAttempts] = useState<string>(
@@ -1007,28 +1128,56 @@ export default function AssessmentResultsClient({
                                           </div>
                                         )}
 
-                                        {/* Panel Rekomendasi Penilaian dari AI */}
-                                        <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 text-indigo-950 text-xs space-y-1.5">
+                                        {/* Panel Rekomendasi Penilaian dari AI & Gemini */}
+                                        <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 text-indigo-950 text-xs space-y-2">
                                           <div className="flex flex-wrap items-center justify-between gap-2">
                                             <span className="inline-flex items-center gap-1.5 font-bold text-indigo-900">
                                               <Sparkles className="w-4 h-4 text-indigo-600" />
-                                              Rekomendasi Penilaian AI: {aiGrade.recommendedScore} /{" "}
-                                              {q.points} poin ({aiGrade.category} ·{" "}
-                                              {aiGrade.percentage}%)
+                                              Koreksi AI / Gemini:{" "}
+                                              {ans?.points_awarded ?? aiGrade.recommendedScore} /{" "}
+                                              {q.points} poin ({aiGrade.category})
                                             </span>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setEssayScores((prev) => ({
-                                                  ...prev,
-                                                  [scoreKey]: String(aiGrade.recommendedScore),
-                                                }))
-                                              }
-                                              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
-                                            >
-                                              Terapkan Rekomendasi
-                                            </button>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <button
+                                                type="button"
+                                                disabled={geminiGradingId === scoreKey}
+                                                onClick={() =>
+                                                  handleGeminiGradeSingle(at, q, ans)
+                                                }
+                                                className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                              >
+                                                {geminiGradingId === scoreKey ? (
+                                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                                ) : (
+                                                  <Sparkles className="w-3 h-3" />
+                                                )}
+                                                Koreksi Gemini AI
+                                                {assessment.reference_assessment_id
+                                                  ? " (+ Laporan Kelompok)"
+                                                  : ""}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setEssayScores((prev) => ({
+                                                    ...prev,
+                                                    [scoreKey]: String(aiGrade.recommendedScore),
+                                                  }))
+                                                }
+                                                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                                              >
+                                                Terapkan Lokal ({aiGrade.recommendedScore})
+                                              </button>
+                                            </div>
                                           </div>
+                                          {ans?.ai_feedback && (
+                                            <div className="p-2.5 rounded-lg bg-white border border-purple-200 text-purple-950 text-[11px] whitespace-pre-wrap">
+                                              <p className="font-bold text-purple-800 mb-0.5">
+                                                Evaluasi Gemini AI:
+                                              </p>
+                                              {ans.ai_feedback}
+                                            </div>
+                                          )}
                                           <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-indigo-900/80">
                                             {aiGrade.rationale.map((line, idxLine) => (
                                               <li key={idxLine}>{line}</li>
@@ -1398,8 +1547,112 @@ export default function AssessmentResultsClient({
           )}
         </div>
       ) : (
-        /* MODE ASSIGNMENT: DAFTAR PENGUMPULAN FILE MAHASISWA */
-        <div className="space-y-3">
+        /* MODE ASSIGNMENT: KELOLA KELOMPOK (JIKA KELOMPOK) + DAFTAR PENGUMPULAN FILE GOOGLE DRIVE */
+        <div className="space-y-4">
+          {assessment.submission_mode === "group" && (
+            <div className="bg-white rounded-2xl border border-purple-200 p-5 shadow-xs space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-purple-600" />
+                  Kelola Kelompok &amp; Pilih Ketua Kelompok
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tentukan Ketua Kelompok untuk setiap kelompok. Setelah Ketua dipilih, Ketua
+                  Kelompok dapat memilih anggotanya sendiri dan hanya Ketua Kelompok yang perlu
+                  mengumpulkan file tugas (masuk ke Google Drive).
+                </p>
+              </div>
+
+              <form
+                onSubmit={handleCreateGroup}
+                className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-purple-50/60 p-3.5 rounded-xl border border-purple-100"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="Nama Kelompok (mis. Kelompok 1)"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                />
+                <select
+                  required
+                  value={newGroupLeaderId}
+                  onChange={(e) => setNewGroupLeaderId(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                >
+                  <option value="">-- Pilih Ketua Kelompok --</option>
+                  {enrolledStudents
+                    .filter(
+                      (s) =>
+                        !groups.some(
+                          (g) =>
+                            g.leader_id === s.id ||
+                            (g.members || []).some((m) => m.student_id === s.id)
+                        )
+                    )
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.full_name} {s.nim ? `(${s.nim})` : ""}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="submit"
+                  disabled={groupSaving}
+                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {groupSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  Buat Kelompok
+                </button>
+              </form>
+
+              {groups.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {groups.map((g) => (
+                    <div
+                      key={g.id}
+                      className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-sm font-bold text-slate-900">{g.name}</p>
+                          <p className="text-xs text-purple-800 flex items-center gap-1 mt-0.5">
+                            <Crown className="w-3.5 h-3.5 text-amber-500" />
+                            Ketua: <strong>{g.leader?.full_name || "Ketua"}</strong>{" "}
+                            {g.leader?.nim && (
+                              <span className="font-mono text-slate-500">({g.leader.nim})</span>
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteGroup(g.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Hapus kelompok"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        <span className="font-semibold">Anggota ({(g.members || []).length}): </span>
+                        {(g.members || []).length === 0
+                          ? "Belum dipilih oleh Ketua Kelompok"
+                          : (g.members || [])
+                              .map((m) => m.student?.full_name || "Mahasiswa")
+                              .join(", ")}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {submissions.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
               Belum ada mahasiswa yang mengupload penugasan ini.
@@ -1407,6 +1660,9 @@ export default function AssessmentResultsClient({
           ) : (
             submissions.map((sub) => {
               const st = Array.isArray(sub.student) ? sub.student[0] : sub.student;
+              const subGroup =
+                groups.find((g) => g.id === sub.group_id || g.leader_id === sub.student_id) ||
+                null;
               const edit = subGrades[sub.id] || { grade: "", feedback: "" };
               return (
                 <div
@@ -1415,9 +1671,15 @@ export default function AssessmentResultsClient({
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {subGroup && (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-xs font-bold">
+                            {subGroup.name}
+                          </span>
+                        )}
                         <h3 className="font-bold text-slate-900">
                           {st?.full_name || "Mahasiswa"}
+                          {subGroup ? " (Ketua)" : ""}
                         </h3>
                         {st?.nim && (
                           <span className="font-mono text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
@@ -1430,6 +1692,14 @@ export default function AssessmentResultsClient({
                           </span>
                         )}
                       </div>
+                      {subGroup && (subGroup.members || []).length > 0 && (
+                        <p className="text-xs text-purple-800 mt-1">
+                          Anggota:{" "}
+                          {(subGroup.members || [])
+                            .map((m) => m.student?.full_name || "Mahasiswa")
+                            .join(", ")}
+                        </p>
+                      )}
                       <p className="text-xs text-slate-500 mt-0.5">
                         Dikumpulkan{" "}
                         {new Date(sub.submitted_at).toLocaleString("id-ID", {
@@ -1452,7 +1722,7 @@ export default function AssessmentResultsClient({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold shrink-0"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      Unduh {sub.file_name}
+                      Buka di Drive: {sub.file_name}
                     </a>
                   </div>
 

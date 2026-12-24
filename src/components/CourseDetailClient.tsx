@@ -131,6 +131,8 @@ export default function CourseDetailClient({
   const [asPublishNow, setAsPublishNow] = useState(false);
   const [asShuffleQuestions, setAsShuffleQuestions] = useState(true);
   const [asRequireCamera, setAsRequireCamera] = useState(true);
+  const [asSubmissionMode, setAsSubmissionMode] = useState<"individual" | "group">("individual");
+  const [asReferenceAssessmentId, setAsReferenceAssessmentId] = useState<string>("");
   const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
@@ -287,6 +289,9 @@ export default function CourseDetailClient({
         is_published: asType === "assignment" ? true : asPublishNow,
         shuffle_questions: asType === "quiz" ? asShuffleQuestions : true,
         require_camera: asType !== "assignment" ? asRequireCamera : false,
+        submission_mode: asType === "assignment" ? asSubmissionMode : "individual",
+        reference_assessment_id:
+          asType === "quiz" && asReferenceAssessmentId ? asReferenceAssessmentId : null,
         lab_instructions:
           asType === "network_lab" || asType === "diagram_lab"
             ? asLabInstructions.trim() || null
@@ -309,6 +314,8 @@ export default function CourseDetailClient({
     setAsPublishNow(false);
     setAsLabUnlimitedTime(false);
     setAsLabInstructions("");
+    setAsSubmissionMode("individual");
+    setAsReferenceAssessmentId("");
     router.refresh();
   }
 
@@ -1157,7 +1164,53 @@ export default function CourseDetailClient({
                         Wajib ON Kamera &amp; Deteksi AI (Menunduk / Memotret Layar)
                       </label>
                     </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Acuan Laporan Proyek / Penugasan Kelompok untuk Koreksi Essay Gemini AI (Opsional)
+                      </label>
+                      <select
+                        value={asReferenceAssessmentId}
+                        onChange={(e) => setAsReferenceAssessmentId(e.target.value)}
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                      >
+                        <option value="">
+                          -- Tanpa Acuan Laporan (Koreksi berdasarkan kunci jawaban dosen saja) --
+                        </option>
+                        {assessments
+                          .filter((a) => a.type === "assignment")
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.title} ({a.submission_mode === "group" ? "Kelompok" : "Individu"})
+                            </option>
+                          ))}
+                      </select>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Jika dipilih, Gemini AI akan membandingkan jawaban essay mahasiswa dengan
+                        isi laporan proyek / tugas kelompok yang sudah mereka kumpulkan.
+                      </p>
+                    </div>
                   </>
+                )}
+                {asType === "assignment" && (
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Mode Pengumpulan Penugasan (Upload Google Drive)
+                    </label>
+                    <select
+                      value={asSubmissionMode}
+                      onChange={(e) =>
+                        setAsSubmissionMode(e.target.value as "individual" | "group")
+                      }
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="individual">
+                        Individu — Setiap mahasiswa mengumpulkan file masing-masing
+                      </option>
+                      <option value="group">
+                        Kelompok — Dosen pilih Ketua Kelompok, Ketua pilih Anggota &amp; cukup Ketua yang mengumpulkan
+                      </option>
+                    </select>
+                  </div>
                 )}
                 {(asType === "network_lab" || asType === "diagram_lab") && (
                   <>
@@ -1305,6 +1358,22 @@ export default function CourseDetailClient({
                         {a.type === "quiz" && (
                           <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600">
                             {a.shuffle_questions !== false ? "Soal Acak" : "Soal Urut"}
+                          </span>
+                        )}
+                        {a.type === "quiz" && a.reference_assessment_id && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700">
+                            Acuan Laporan (Gemini AI)
+                          </span>
+                        )}
+                        {a.type === "assignment" && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              a.submission_mode === "group"
+                                ? "bg-purple-50 text-purple-700"
+                                : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {a.submission_mode === "group" ? "Kelompok (Drive)" : "Individu (Drive)"}
                           </span>
                         )}
                         {a.type !== "assignment" && a.require_camera !== false && (
@@ -1463,7 +1532,9 @@ export default function CourseDetailClient({
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold"
                           >
                             <History className="w-3.5 h-3.5" />
-                            Lihat Pengumpulan
+                            {a.submission_mode === "group"
+                              ? "Kelola Kelompok & Pengumpulan"
+                              : "Lihat Pengumpulan"}
                           </Link>
                         )}
                         {(a.type === "quiz" ||

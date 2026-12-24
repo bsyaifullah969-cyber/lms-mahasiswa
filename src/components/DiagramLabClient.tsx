@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import DiagramEditorCanvas, { EMPTY_DIAGRAM } from "@/components/DiagramEditorCanvas";
 import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import RemoteCheckBanner from "@/components/RemoteCheckBanner";
 import {
   ensureCameraStream,
   sendProctorEvidenceToBackend,
@@ -29,6 +30,7 @@ import {
   PanelLeftOpen,
   FileText,
   Maximize2,
+  ShieldAlert,
 } from "lucide-react";
 
 interface Props {
@@ -63,6 +65,7 @@ export default function DiagramLabClient({
   );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(false);
   const [started, setStarted] = useState<boolean>(mode !== "student" || submitted);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
@@ -268,18 +271,28 @@ export default function DiagramLabClient({
             />
           )}
 
+          {mode === "student" && (
+            <RemoteCheckBanner
+              onStatusChange={(remote) => setIsRemoteBlocked(remote)}
+            />
+          )}
+
           <button
             type="button"
-            disabled={requireCamera && !cameraReady}
+            disabled={(mode === "student" && isRemoteBlocked) || (requireCamera && !cameraReady)}
             onClick={() => setStarted(true)}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {requireCamera && !cameraReady ? (
               <Loader2 className="w-4 h-4 animate-spin" />
+            ) : mode === "student" && isRemoteBlocked ? (
+              <ShieldAlert className="w-4 h-4" />
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            {requireCamera && !cameraReady
+            {mode === "student" && isRemoteBlocked
+              ? "Tidak Dapat Memulai — Browser dalam Kondisi Remote"
+              : requireCamera && !cameraReady
               ? cameraStatusLabel || "Memproses Data Training Wajah..."
               : "Mulai Praktikum Diagram"}
           </button>
