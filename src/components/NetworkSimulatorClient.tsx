@@ -160,7 +160,7 @@ export default function NetworkSimulatorClient({
 
   // Pisahkan selectedNodeId (highlight di kanvas) vs configNodeId (buka panel konfigurasi via DOUBLE KLIK)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(false);
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(mode === "student");
   const [configNodeId, setConfigNodeId] = useState<string | null>(null);
   const [cableStartId, setCableStartId] = useState<string | null>(null);
   const [pduStartId, setPduStartId] = useState<string | null>(null);

@@ -65,7 +65,7 @@ export default function DiagramLabClient({
   );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
-  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(false);
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(mode === "student");
   const [started, setStarted] = useState<boolean>(mode !== "student" || submitted);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);

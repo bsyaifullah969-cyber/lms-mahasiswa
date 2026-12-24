@@ -35,21 +35,27 @@ export default function RemoteCheckBanner({ onStatusChange }: Props) {
     untrusted: boolean;
   }>({ active: false, startTime: 0, moveCount: 0, untrusted: false });
 
+  const onStatusChangeRef = useRef(onStatusChange);
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  }, [onStatusChange]);
+
   const runCheck = useCallback(async () => {
     setChecking(true);
     setHumanVerified(false);
     setSliderPct(0);
     setBotWarning(null);
+    onStatusChangeRef.current?.(true, ["Memeriksa keamanan browser..."]);
     const res = await detectRemoteEnvironment();
     setResult(res);
     setChecking(false);
     // Tetap blokir sampai remote aman DAN slider verifikasi manusia selesai digeser
     if (res.isRemote) {
-      onStatusChange?.(true, res.reasons);
+      onStatusChangeRef.current?.(true, res.reasons);
     } else {
-      onStatusChange?.(true, ["Geser tombol verifikasi manusia terlebih dahulu."]);
+      onStatusChangeRef.current?.(true, ["Geser tombol verifikasi manusia di atas untuk memulai."]);
     }
-  }, [onStatusChange]);
+  }, []);
 
   useEffect(() => {
     runCheck();
@@ -61,7 +67,7 @@ export default function RemoteCheckBanner({ onStatusChange }: Props) {
       setBotWarning(
         "Terdeteksi klik sintetis (non-manusia / Agent AI). Akses diblokir."
       );
-      onStatusChange?.(true, ["Interaksi sintetis / Agent AI terdeteksi."]);
+      onStatusChangeRef.current?.(true, ["Interaksi sintetis / Agent AI terdeteksi."]);
       return;
     }
     setBotWarning(null);
@@ -103,14 +109,14 @@ export default function RemoteCheckBanner({ onStatusChange }: Props) {
         setBotWarning(
           "Gerakan terlalu instan / sintetis (terindikasi Agent AI atau skrip automasi). Geser secara alami dengan mouse atau jari Anda."
         );
-        onStatusChange?.(true, ["Pola geser sintetis / Agent AI terdeteksi."]);
+        onStatusChangeRef.current?.(true, ["Pola geser sintetis / Agent AI terdeteksi."]);
         return;
       }
 
       setSliderPct(100);
       setHumanVerified(true);
       setBotWarning(null);
-      onStatusChange?.(false, []);
+      onStatusChangeRef.current?.(false, []);
     }
   }
 

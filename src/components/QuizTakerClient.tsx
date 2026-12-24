@@ -85,7 +85,10 @@ export default function QuizTakerClient({
   );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
-  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(false);
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(!isTestMode);
+  const [remoteBlockReason, setRemoteBlockReason] = useState<string>(
+    "Memeriksa keamanan browser..."
+  );
   const [aiAgentBlocked, setAiAgentBlocked] = useState<boolean>(false);
   const [aiAgentReason, setAiAgentReason] = useState<string>("");
 
@@ -1235,7 +1238,10 @@ export default function QuizTakerClient({
 
           {!isTestMode && (
             <RemoteCheckBanner
-              onStatusChange={(remote) => setIsRemoteBlocked(remote)}
+              onStatusChange={(blocked, reasons) => {
+                setIsRemoteBlocked(blocked);
+                setRemoteBlockReason(reasons[0] || "Selesaikan verifikasi keamanan terlebih dahulu.");
+              }}
             />
           )}
 
@@ -1252,7 +1258,7 @@ export default function QuizTakerClient({
               <Maximize2 className="w-4 h-4" />
             )}
             {!isTestMode && isRemoteBlocked
-              ? "Tidak Dapat Memulai — Browser dalam Kondisi Remote"
+              ? remoteBlockReason
               : starting
               ? "Memulai Ujian..."
               : requireCamera && !cameraReady
