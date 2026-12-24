@@ -143,28 +143,34 @@ async function gradeSingleWithGemini(
 }`
       );
 
-      const modelsToTry = ["gemini-flash-latest", "gemini-flash-lite-latest"];
+      const modelsToTry = ["gemini-flash-lite-latest", "gemini-flash-latest"];
       let res: Response | null = null;
       for (const modelName of modelsToTry) {
-        const attemptRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
-            apiKey
-          )}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: promptParts.join("\n") }] }],
-              generationConfig: {
-                temperature: 0.2,
-                responseMimeType: "application/json",
-              },
-            }),
+        try {
+          const attemptRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+              apiKey
+            )}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: AbortSignal.timeout(5500),
+              body: JSON.stringify({
+                contents: [{ role: "user", parts: [{ text: promptParts.join("\n") }] }],
+                generationConfig: {
+                  temperature: 0.2,
+                  maxOutputTokens: 350,
+                  responseMimeType: "application/json",
+                },
+              }),
+            }
+          );
+          if (attemptRes.ok) {
+            res = attemptRes;
+            break;
           }
-        );
-        if (attemptRes.ok) {
-          res = attemptRes;
-          break;
+        } catch {
+          // Timeout / error jaringan pada model ini -> lanjut ke model fallback berikutnya
         }
       }
 
