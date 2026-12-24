@@ -143,24 +143,32 @@ async function gradeSingleWithGemini(
 }`
       );
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: promptParts.join("\n") }] }],
-            generationConfig: {
-              temperature: 0.2,
-              responseMimeType: "application/json",
-            },
-          }),
+      const modelsToTry = ["gemini-flash-latest", "gemini-flash-lite-latest"];
+      let res: Response | null = null;
+      for (const modelName of modelsToTry) {
+        const attemptRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(
+            apiKey
+          )}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: promptParts.join("\n") }] }],
+              generationConfig: {
+                temperature: 0.2,
+                responseMimeType: "application/json",
+              },
+            }),
+          }
+        );
+        if (attemptRes.ok) {
+          res = attemptRes;
+          break;
         }
-      );
+      }
 
-      if (res.ok) {
+      if (res && res.ok) {
         const json = (await res.json()) as {
           candidates?: { content?: { parts?: { text?: string }[] } }[];
         };
