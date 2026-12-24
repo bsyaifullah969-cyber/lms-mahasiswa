@@ -150,6 +150,7 @@ export default function CourseDetailClient({
   const [editTimeShuffle, setEditTimeShuffle] = useState(true);
   const [editTimeRequireCamera, setEditTimeRequireCamera] = useState(true);
   const [editTimeRequireRemote, setEditTimeRequireRemote] = useState(true);
+  const [editRefAssessmentId, setEditRefAssessmentId] = useState<string>("");
   const [editTimeMcSecs, setEditTimeMcSecs] = useState("60");
   const [editTimeEssaySecs, setEditTimeEssaySecs] = useState("180");
   const [savingTime, setSavingTime] = useState(false);
@@ -414,6 +415,7 @@ export default function CourseDetailClient({
     setEditTimeShuffle(a.shuffle_questions !== false);
     setEditTimeRequireCamera(a.require_camera !== false);
     setEditTimeRequireRemote(a.require_remote_check !== false);
+    setEditRefAssessmentId(a.reference_assessment_id || "");
     setEditTimeDuration(String(a.duration_minutes || 60));
     setEditTimeMcSecs(String(a.mc_seconds ?? 60));
     setEditTimeEssaySecs(String(a.essay_seconds ?? 180));
@@ -439,6 +441,7 @@ export default function CourseDetailClient({
       updatePayload.mc_seconds = Math.max(10, Number(editTimeMcSecs) || 60);
       updatePayload.essay_seconds = Math.max(15, Number(editTimeEssaySecs) || 180);
       updatePayload.shuffle_questions = editTimeShuffle;
+      updatePayload.reference_assessment_id = editRefAssessmentId || null;
     }
 
     const { data, error } = await supabase
@@ -2424,6 +2427,30 @@ export default function CourseDetailClient({
                   </label>
                 )}
               </div>
+
+              {editingTimeAsmt.type === "quiz" && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Acuan Penugasan Google Drive (Koreksi Essay Gemini AI)
+                  </label>
+                  <select
+                    value={editRefAssessmentId}
+                    onChange={(e) => setEditRefAssessmentId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                  >
+                    <option value="">
+                      Otomatis (Penugasan Drive terbaru di matakuliah ini)
+                    </option>
+                    {assessments
+                      .filter((a) => a.type === "assignment")
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.title} ({a.submission_mode === "group" ? "Kelompok" : "Individu"})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
 
               {editingTimeAsmt.type === "quiz" && (
                 <div className="grid grid-cols-2 gap-3 pt-1">

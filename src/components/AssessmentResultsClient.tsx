@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
 import { detectAiEssay, recommendEssayGrade } from "@/lib/aiDetector";
 import DiagramEditorCanvas, { parseDiagramJson } from "@/components/DiagramEditorCanvas";
@@ -42,6 +43,8 @@ import {
   Users,
   Crown,
   Plus,
+  FileSpreadsheet,
+  Upload,
 } from "lucide-react";
 
 interface Props {
@@ -57,6 +60,7 @@ interface Props {
   initialLabSubmissions: NetworkLabSubmission[];
   initialGroups?: AssessmentGroup[];
   enrolledStudents?: Profile[];
+  courseAssignments?: Assessment[];
 }
 
 export default function AssessmentResultsClient({
@@ -72,6 +76,7 @@ export default function AssessmentResultsClient({
   initialLabSubmissions,
   initialGroups = [],
   enrolledStudents = [],
+  courseAssignments = [],
 }: Props) {
   const router = useRouter();
   const [attempts, setAttempts] = useState<QuizAttempt[]>(initialAttempts);
@@ -84,13 +89,173 @@ export default function AssessmentResultsClient({
   const [savingId, setSavingId] = useState<string | null>(null);
   const [geminiGradingId, setGeminiGradingId] = useState<string | null>(null);
 
-  // State Kelola Kelompok (Penugasan Kelompok: Dosen pilih Ketua Kelompok)
+  // State Kelola Kelompok (Penugasan Kelompok: Dosen pilih Ketua Kelompok + Import Excel NIM || Nama)
   const [groups, setGroups] = useState<AssessmentGroup[]>(initialGroups);
   const [newGroupName, setNewGroupName] = useState<string>(
     `Kelompok ${initialGroups.length + 1}`
   );
   const [newGroupLeaderId, setNewGroupLeaderId] = useState<string>("");
   const [groupSaving, setGroupSaving] = useState(false);
+
+  // State Import Excel Kelompok (NIM || Nama)
+  const [parsedGroupRows, setParsedGroupRows] = useState<
+    {
+      groupName: string;
+      nim: string;
+      nama: string;
+      matchedStudent: Profile | null;
+      error: string | null;
+    }[]
+  >([]);
+  const [groupImportLoading, setGroupImportLoading] = useState(false);
+  const [groupImportMsg, setGroupImportMsg] = useState<string | null>(null);
+
+  // State Acuan Penugasan Drive untuk Koreksi Essay Gemini AI (pada Quiz)
+  const [refAssessmentId, setRefAssessmentId] = useState<string>(
+    assessment.reference_assessment_id || ""
+  );
+  const [savingRefAsmt, setSavingRefAsmt] = useState(false);
+
+  async function handleUpdateReferenceAssessment(nextId: string) {
+    setSavingRefAsmt(true);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ reference_assessment_id: nextId || null })
+      .eq("id", assessment.id);
+    setSavingRefAsmt(false);
+    if (error) {
+      alert("Gagal menyimpan acuan penugasan Drive: " + error.message);
+      return;
+    }
+    setRefAssessmentId(nextId);
+    router.refresh();
+  }
+
+  function handleDownloadGroupTemplate() {
+    const sample = [
+      { NIM: "2301001", Nama: "Budi Santoso" },
+      { NIM: "2301002", Nama: "Siti Aminah" },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sample);
+    ws["!cols"] = [{ wch: 18 }, { wch: 32 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Ketua_Kelompok");
+    XLSX.writeFile(wb, "template_ketua_kelompok.xlsx");
+  }
+
+  function handleGroupExcelChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setGroupImportMsg(null);
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const data = evt.target?.result;
+      const wb = XLSX.read(data, { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
+
+      const alreadyAssignedIds = new Set<string>();
+      groups.forEach((g) => {
+        alreadyAssignedIds.add(g.leader_id);
+        (g.members || []).forEach((m) => alreadyAssignedIds.add(m.student_id));
+      });
+      const seenInFile = new Set<string>();
+      const startNum = groups.length + 1;
+
+      const parsed = rawRows
+        .map((row, idx) => {
+          const entries = Object.entries(row).map(([k, v]) => ({
+            norm: k.toLowerCase().replace(/[^a-z0-9]/g, ""),
+            val: String(v ?? "").trim(),
+          }));
+          const nim =
+            entries.find((en) => ["nim", "npm", "nrp", "nomormahasiswa"].includes(en.norm))
+              ?.val || "";
+          const nama =
+            entries.find((en) =>
+              ["nama", "namalengkap", "namamahasiswa", "name", "fullname"].includes(en.norm)
+            )?.val || "";
+
+          if (!nim && !nama) return null;
+
+          const matched =
+            (nim
+              ? enrolledStudents.find(
+                  (s) => (s.nim || "").trim().toLowerCase() === nim.toLowerCase()
+                )
+              : undefined) ||
+            (nama
+              ? enrolledStudents.find(
+                  (s) => s.full_name.trim().toLowerCase() === nama.toLowerCase()
+                )
+              : undefined) ||
+            null;
+
+          let error: string | null = null;
+          if (!matched) {
+            error = "Mahasiswa tidak ditemukan di matakuliah ini";
+          } else if (alreadyAssignedIds.has(matched.id)) {
+            error = "Sudah tergabung di kelompok lain";
+          } else if (seenInFile.has(matched.id)) {
+            error = "Duplikat dalam file Excel";
+          } else {
+            seenInFile.add(matched.id);
+          }
+
+          return {
+            groupName: `Kelompok ${startNum + idx}`,
+            nim: nim || matched?.nim || "-",
+            nama: nama || matched?.full_name || "-",
+            matchedStudent: matched,
+            error,
+          };
+        })
+        .filter((r): r is NonNullable<typeof r> => r !== null);
+
+      setParsedGroupRows(parsed);
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  async function handleConfirmImportGroups() {
+    const valid = parsedGroupRows.filter((r) => !r.error && r.matchedStudent);
+    if (valid.length === 0) {
+      alert("Tidak ada baris valid untuk diimpor.");
+      return;
+    }
+    setGroupImportLoading(true);
+    setGroupImportMsg(null);
+    const supabase = createClient();
+
+    const startNum = groups.length + 1;
+    const payload = valid.map((r, i) => ({
+      assessment_id: assessment.id,
+      name: `Kelompok ${startNum + i}`,
+      leader_id: r.matchedStudent!.id,
+    }));
+
+    const { data, error } = await supabase
+      .from("assessment_groups")
+      .insert(payload)
+      .select(
+        "*, leader:profiles!assessment_groups_leader_id_fkey(*), members:assessment_group_members(*, student:profiles!assessment_group_members_student_id_fkey(*))"
+      );
+
+    setGroupImportLoading(false);
+    if (error) {
+      alert("Gagal mengimpor kelompok: " + error.message);
+      return;
+    }
+
+    const createdList = (data as unknown as AssessmentGroup[]) || [];
+    setGroups((prev) => [...prev, ...createdList]);
+    setNewGroupName(`Kelompok ${groups.length + createdList.length + 1}`);
+    setParsedGroupRows([]);
+    setGroupImportMsg(`${createdList.length} kelompok berhasil ditambahkan dari Excel!`);
+    router.refresh();
+  }
 
   async function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault();
@@ -614,6 +779,40 @@ export default function AssessmentResultsClient({
               Tampilkan hasil Testing Dosen
             </label>
           </div>
+
+          {/* ACUAN PENUGASAN GOOGLE DRIVE UNTUK KOREKSI OTOMATIS GEMINI AI */}
+          {courseAssignments.length > 0 && (
+            <div className="bg-purple-50/70 rounded-2xl border border-purple-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-purple-600" />
+                  Acuan Penugasan Google Drive (Koreksi Otomatis Essay Gemini AI)
+                </p>
+                <p className="text-[11px] text-purple-800">
+                  Rekomendasi nilai essay Gemini otomatis mengacu pada file penugasan mahasiswa di
+                  Google Drive (PDF/DOCX/Gambar) sehingga Dosen tidak perlu cek ulang manual.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <select
+                  value={refAssessmentId}
+                  disabled={savingRefAsmt}
+                  onChange={(e) => handleUpdateReferenceAssessment(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-purple-300 bg-white text-xs font-medium text-slate-800 max-w-xs"
+                >
+                  <option value="">
+                    Otomatis (Penugasan Drive terbaru di matakuliah ini)
+                  </option>
+                  {courseAssignments.map((ca) => (
+                    <option key={ca.id} value={ca.id}>
+                      {ca.title} ({ca.submission_mode === "group" ? "Kelompok" : "Individu"})
+                    </option>
+                  ))}
+                </select>
+                {savingRefAsmt && <Loader2 className="w-4 h-4 animate-spin text-purple-600" />}
+              </div>
+            </div>
+          )}
 
           {visibleAttempts.length === 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
@@ -1634,6 +1833,114 @@ export default function AssessmentResultsClient({
                   Buat Kelompok
                 </button>
               </form>
+
+              {/* IMPORT EXCEL KETUA KELOMPOK (Format: NIM || Nama) */}
+              <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                      Import Ketua Kelompok dari Excel
+                    </p>
+                    <p className="text-[11px] text-emerald-800 mt-0.5">
+                      Format kolom Excel:{" "}
+                      <code className="bg-white px-1.5 py-0.5 rounded border border-emerald-200 font-semibold">
+                        NIM | Nama
+                      </code>{" "}
+                      (setiap baris otomatis dibuatkan 1 kelompok dengan mahasiswa tersebut sebagai
+                      Ketua Kelompok).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleDownloadGroupTemplate}
+                      className="px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Template Excel
+                    </button>
+                    <label className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" /> Pilih File Excel
+                      <input
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        onChange={handleGroupExcelChange}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {groupImportMsg && (
+                  <div className="p-2.5 rounded-lg bg-emerald-100 text-emerald-900 text-xs font-semibold flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" /> {groupImportMsg}
+                  </div>
+                )}
+
+                {parsedGroupRows.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-700">
+                        Preview Import ({parsedGroupRows.filter((r) => !r.error).length} valid dari{" "}
+                        {parsedGroupRows.length} baris)
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setParsedGroupRows([])}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            groupImportLoading ||
+                            parsedGroupRows.filter((r) => !r.error).length === 0
+                          }
+                          onClick={handleConfirmImportGroups}
+                          className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {groupImportLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          Import {parsedGroupRows.filter((r) => !r.error).length} Kelompok
+                        </button>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-600">
+                          <tr>
+                            <th className="px-3 py-1.5">Kelompok</th>
+                            <th className="px-3 py-1.5">NIM</th>
+                            <th className="px-3 py-1.5">Nama</th>
+                            <th className="px-3 py-1.5">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {parsedGroupRows.map((row, idx) => (
+                            <tr key={idx} className={row.error ? "bg-red-50/60" : ""}>
+                              <td className="px-3 py-1.5 font-semibold">{row.groupName}</td>
+                              <td className="px-3 py-1.5 font-mono">{row.nim}</td>
+                              <td className="px-3 py-1.5">
+                                {row.matchedStudent?.full_name || row.nama}
+                              </td>
+                              <td className="px-3 py-1.5">
+                                {row.error ? (
+                                  <span className="text-red-700 font-semibold">{row.error}</span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold">
+                                    Valid
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {groups.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

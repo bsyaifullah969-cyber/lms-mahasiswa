@@ -47,7 +47,7 @@ export default async function AssessmentResultsPage({
   if (!assessment) notFound();
 
   if (assessment.type === "quiz") {
-    const [{ data: attempts }, { data: questions }, { data: extraAttempts }] =
+    const [{ data: attempts }, { data: questions }, { data: extraAttempts }, { data: courseAsmts }] =
       await Promise.all([
         supabase
           .from("quiz_attempts")
@@ -63,6 +63,12 @@ export default async function AssessmentResultsPage({
           .from("quiz_extra_attempts")
           .select("*")
           .eq("assessment_id", assessmentId),
+        supabase
+          .from("assessments")
+          .select("*")
+          .eq("course_id", courseId)
+          .eq("type", "assignment")
+          .order("created_at", { ascending: false }),
       ]);
 
     const attemptIds = (attempts || []).map((a) => a.id);
@@ -87,6 +93,7 @@ export default async function AssessmentResultsPage({
         initialAnswers={answers}
         initialSubmissions={[]}
         initialLabSubmissions={[]}
+        courseAssignments={(courseAsmts as Assessment[]) || []}
       />
     );
   } else if (assessment.type === "network_lab" || assessment.type === "diagram_lab") {
