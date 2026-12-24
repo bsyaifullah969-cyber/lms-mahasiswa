@@ -97,12 +97,13 @@ export default function AssessmentResultsClient({
   const [newGroupLeaderId, setNewGroupLeaderId] = useState<string>("");
   const [groupSaving, setGroupSaving] = useState(false);
 
-  // State Import Excel Kelompok (NIM || Nama)
+  // State Import Excel Kelompok (NIM || Nama || Kelompok)
   const [parsedGroupRows, setParsedGroupRows] = useState<
     {
       groupName: string;
       nim: string;
       nama: string;
+      roleLabel: "Ketua" | "Anggota";
       matchedStudent: Profile | null;
       error: string | null;
     }[]
@@ -134,14 +135,16 @@ export default function AssessmentResultsClient({
 
   function handleDownloadGroupTemplate() {
     const sample = [
-      { NIM: "2301001", Nama: "Budi Santoso" },
-      { NIM: "2301002", Nama: "Siti Aminah" },
+      { NIM: "2301001", Nama: "Budi Santoso", Kelompok: "Kelompok 1" },
+      { NIM: "2301002", Nama: "Siti Aminah", Kelompok: "Kelompok 1" },
+      { NIM: "2301003", Nama: "Andi Wijaya", Kelompok: "Kelompok 2" },
+      { NIM: "2301004", Nama: "Dewi Lestari", Kelompok: "Kelompok 2" },
     ];
     const ws = XLSX.utils.json_to_sheet(sample);
-    ws["!cols"] = [{ wch: 18 }, { wch: 32 }];
+    ws["!cols"] = [{ wch: 18 }, { wch: 30 }, { wch: 18 }];
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Ketua_Kelompok");
-    XLSX.writeFile(wb, "template_ketua_kelompok.xlsx");
+    XLSX.utils.book_append_sheet(wb, ws, "Kelompok");
+    XLSX.writeFile(wb, "template_kelompok.xlsx");
   }
 
   function handleGroupExcelChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -157,15 +160,17 @@ export default function AssessmentResultsClient({
       const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
 
       const alreadyAssignedIds = new Set<string>();
+      const existingGroupNames = new Set<string>();
       groups.forEach((g) => {
+        existingGroupNames.add(g.name.trim().toLowerCase());
         alreadyAssignedIds.add(g.leader_id);
         (g.members || []).forEach((m) => alreadyAssignedIds.add(m.student_id));
       });
       const seenInFile = new Set<string>();
-      const startNum = groups.length + 1;
+      const seenGroupLeaderInFile = new Set<string>();
 
       const parsed = rawRows
-        .map((row, idx) => {
+        .map((row) => {
           const entries = Object.entries(row).map(([k, v]) => ({
             norm: k.toLowerCase().replace(/[^a-z0-9]/g, ""),
             val: String(v ?? "").trim(),
@@ -177,8 +182,17 @@ export default function AssessmentResultsClient({
             entries.find((en) =>
               ["nama", "namalengkap", "namamahasiswa", "name", "fullname"].includes(en.norm)
             )?.val || "";
+          const kelompokRaw =
+            entries.find((en) =>
+              ["kelompok", "namakelompok", "group", "groupname", "grup", "tim"].includes(en.norm)
+            )?.val || "";
 
-          if (!nim && !nama) return null;
+          if (!nim && !nama && !kelompokRaw) return null;
+
+          const groupName = /^\d+$/.test(kelompokRaw)
+            ? `Kelompok ${kelompokRaw}`
+            : kelompokRaw;
+          const normGroup = groupName.trim().toLowerCase();
 
           const matched =
             (nim
@@ -194,7 +208,9 @@ export default function AssessmentResultsClient({
             null;
 
           let error: string | null = null;
-          if (!matched) {
+          if (!groupName) {
+            error = "Kolom Kelompok kosong";
+          } else if (!matched) {
             error = "Mahasiswa tidak ditemukan di matakuliah ini";
           } else if (alreadyAssignedIds.has(matched.id)) {
             error = "Sudah tergabung di kelompok lain";
@@ -204,10 +220,19 @@ export default function AssessmentResultsClient({
             seenInFile.add(matched.id);
           }
 
+          let roleLabel: "Ketua" | "Anggota" = "Anggota";
+          if (!error && normGroup) {
+            if (!existingGroupNames.has(normGroup) && !seenGroupLeaderInFile.has(normGroup)) {
+              roleLabel = "Ketua";
+              seenGroupLeaderInFile.add(normGroup);
+            }
+          }
+
           return {
-            groupName: `Kelompok ${startNum + idx}`,
+            groupName: groupName || "-",
             nim: nim || matched?.nim || "-",
             nama: nama || matched?.full_name || "-",
+            roleLabel,
             matchedStudent: matched,
             error,
           };
@@ -227,34 +252,40 @@ export default function AssessmentResultsClient({
     }
     setGroupImportLoading(true);
     setGroupImportMsg(null);
-    const supabase = createClient();
+    try {
+      const res = await fetch("/api/dosen/import-groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assessmentId: assessment.id,
+          rows: valid.map((r) => ({
+            studentId: r.matchedStudent!.id,
+            groupName: r.groupName,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Gagal mengimpor kelompok dari Excel.");
+        setGroupImportLoading(false);
+        return;
+      }
 
-    const startNum = groups.length + 1;
-    const payload = valid.map((r, i) => ({
-      assessment_id: assessment.id,
-      name: `Kelompok ${startNum + i}`,
-      leader_id: r.matchedStudent!.id,
-    }));
-
-    const { data, error } = await supabase
-      .from("assessment_groups")
-      .insert(payload)
-      .select(
-        "*, leader:profiles!assessment_groups_leader_id_fkey(*), members:assessment_group_members(*, student:profiles!assessment_group_members_student_id_fkey(*))"
+      const refreshed = (data.groups as AssessmentGroup[]) || [];
+      setGroups(refreshed);
+      setNewGroupName(`Kelompok ${refreshed.length + 1}`);
+      setParsedGroupRows([]);
+      setGroupImportMsg(
+        `Berhasil membentuk ${data.createdGroupsCount || 0} kelompok baru & menambahkan ${
+          data.addedMembersCount || 0
+        } anggota dari Excel!`
       );
-
-    setGroupImportLoading(false);
-    if (error) {
-      alert("Gagal mengimpor kelompok: " + error.message);
-      return;
+      router.refresh();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Terjadi kesalahan jaringan saat import.");
+    } finally {
+      setGroupImportLoading(false);
     }
-
-    const createdList = (data as unknown as AssessmentGroup[]) || [];
-    setGroups((prev) => [...prev, ...createdList]);
-    setNewGroupName(`Kelompok ${groups.length + createdList.length + 1}`);
-    setParsedGroupRows([]);
-    setGroupImportMsg(`${createdList.length} kelompok berhasil ditambahkan dari Excel!`);
-    router.refresh();
   }
 
   async function handleCreateGroup(e: React.FormEvent) {
@@ -1834,21 +1865,21 @@ export default function AssessmentResultsClient({
                 </button>
               </form>
 
-              {/* IMPORT EXCEL KETUA KELOMPOK (Format: NIM || Nama) */}
+              {/* IMPORT EXCEL KELOMPOK (Format: NIM || Nama || Kelompok) */}
               <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
                       <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                      Import Ketua Kelompok dari Excel
+                      Import Kelompok &amp; Anggota dari Excel
                     </p>
                     <p className="text-[11px] text-emerald-800 mt-0.5">
                       Format kolom Excel:{" "}
                       <code className="bg-white px-1.5 py-0.5 rounded border border-emerald-200 font-semibold">
-                        NIM | Nama
+                        NIM | Nama | Kelompok
                       </code>{" "}
-                      (setiap baris otomatis dibuatkan 1 kelompok dengan mahasiswa tersebut sebagai
-                      Ketua Kelompok).
+                      (mahasiswa pertama pada setiap nama kelompok otomatis menjadi Ketua Kelompok,
+                      baris berikutnya menjadi Anggota).
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1902,7 +1933,7 @@ export default function AssessmentResultsClient({
                           className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           {groupImportLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          Import {parsedGroupRows.filter((r) => !r.error).length} Kelompok
+                          Import {parsedGroupRows.filter((r) => !r.error).length} Mahasiswa ke Kelompok
                         </button>
                       </div>
                     </div>
@@ -1910,19 +1941,33 @@ export default function AssessmentResultsClient({
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-600">
                           <tr>
-                            <th className="px-3 py-1.5">Kelompok</th>
                             <th className="px-3 py-1.5">NIM</th>
                             <th className="px-3 py-1.5">Nama</th>
+                            <th className="px-3 py-1.5">Kelompok</th>
+                            <th className="px-3 py-1.5">Peran</th>
                             <th className="px-3 py-1.5">Status</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {parsedGroupRows.map((row, idx) => (
                             <tr key={idx} className={row.error ? "bg-red-50/60" : ""}>
-                              <td className="px-3 py-1.5 font-semibold">{row.groupName}</td>
                               <td className="px-3 py-1.5 font-mono">{row.nim}</td>
                               <td className="px-3 py-1.5">
                                 {row.matchedStudent?.full_name || row.nama}
+                              </td>
+                              <td className="px-3 py-1.5 font-semibold">{row.groupName}</td>
+                              <td className="px-3 py-1.5">
+                                {!row.error && (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                      row.roleLabel === "Ketua"
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-slate-100 text-slate-700"
+                                    }`}
+                                  >
+                                    {row.roleLabel}
+                                  </span>
+                                )}
                               </td>
                               <td className="px-3 py-1.5">
                                 {row.error ? (
