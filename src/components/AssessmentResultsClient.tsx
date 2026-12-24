@@ -88,6 +88,8 @@ export default function AssessmentResultsClient({
   const [essayScores, setEssayScores] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [geminiGradingId, setGeminiGradingId] = useState<string | null>(null);
+  const [geminiSubId, setGeminiSubId] = useState<string | null>(null);
+  const [geminiAllSubsLoading, setGeminiAllSubsLoading] = useState<boolean>(false);
 
   // State Kelola Kelompok (Penugasan Kelompok: Dosen pilih Ketua Kelompok + Import Excel NIM || Nama)
   const [groups, setGroups] = useState<AssessmentGroup[]>(initialGroups);
@@ -389,6 +391,58 @@ export default function AssessmentResultsClient({
     } finally {
       setGeminiGradingId(null);
     }
+  }
+
+  async function handleGeminiGradeSubmission(subId: string) {
+    setGeminiSubId(subId);
+    try {
+      const res = await fetch("/api/ai/grade-assignment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ submissionId: subId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Gagal menilai penugasan dengan Gemini AI.");
+        return;
+      }
+      setSubGrades((prev) => ({
+        ...prev,
+        [subId]: { grade: String(data.grade), feedback: data.feedback || "" },
+      }));
+      setSubmissions((prev) =>
+        prev.map((s) =>
+          s.id === subId
+            ? { ...s, grade: data.grade, feedback: data.feedback || null }
+            : s
+        )
+      );
+      router.refresh();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Terjadi kesalahan koneksi Gemini AI.");
+    } finally {
+      setGeminiSubId(null);
+    }
+  }
+
+  async function handleGeminiGradeAllSubmissions() {
+    const targets = submissions.filter((s) => s.grade === null);
+    const list = targets.length > 0 ? targets : submissions;
+    if (list.length === 0) return;
+    if (
+      !confirm(
+        `Nilai ${list.length} pengumpulan tugas ${
+          targets.length > 0 ? "yang belum dinilai " : ""
+        }secara otomatis menggunakan Gemini AI (membaca langsung file Google Drive)?`
+      )
+    )
+      return;
+
+    setGeminiAllSubsLoading(true);
+    for (const sub of list) {
+      await handleGeminiGradeSubmission(sub.id);
+    }
+    setGeminiAllSubsLoading(false);
   }
 
   // State Kesempatan Quiz Global
@@ -2034,7 +2088,35 @@ export default function AssessmentResultsClient({
               Belum ada mahasiswa yang mengupload penugasan ini.
             </div>
           ) : (
-            submissions.map((sub) => {
+            <>
+              <div className="bg-purple-50/70 rounded-2xl border border-purple-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-purple-950 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-purple-600" />
+                    Penilaian Otomatis Penugasan dengan Gemini AI (Membaca File Google Drive)
+                  </p>
+                  <p className="text-[11px] text-purple-800 mt-0.5">
+                    Gemini AI membaca dokumen PDF/DOCX/Gambar yang dikumpulkan di Google Drive dan
+                    langsung mengisi nilai (0–100) serta feedback berdasarkan instruksi penugasan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={geminiAllSubsLoading || geminiSubId !== null}
+                  onClick={handleGeminiGradeAllSubmissions}
+                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  {geminiAllSubsLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  {geminiAllSubsLoading
+                    ? "Menilai dengan Gemini..."
+                    : "Nilai Semua dengan Gemini AI"}
+                </button>
+              </div>
+              {submissions.map((sub) => {
               const st = Array.isArray(sub.student) ? sub.student[0] : sub.student;
               const subGroup =
                 groups.find((g) => g.id === sub.group_id || g.leader_id === sub.student_id) ||
@@ -2091,15 +2173,30 @@ export default function AssessmentResultsClient({
                       )}
                     </div>
 
-                    <a
-                      href={sub.file_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold shrink-0"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Buka di Drive: {sub.file_name}
-                    </a>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={geminiSubId === sub.id || geminiAllSubsLoading}
+                        onClick={() => handleGeminiGradeSubmission(sub.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {geminiSubId === sub.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        {geminiSubId === sub.id ? "Menilai..." : "Nilai Gemini AI"}
+                      </button>
+                      <a
+                        href={sub.file_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Buka di Drive: {sub.file_name}
+                      </a>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
@@ -2152,7 +2249,8 @@ export default function AssessmentResultsClient({
                   </div>
                 </div>
               );
-            })
+            })}
+            </>
           )}
         </div>
       )}
