@@ -455,7 +455,11 @@ export default function AssessmentResultsClient({
 
       const key = `${attempt.id}_${q.id}`;
       const raw = essayScores[key] ?? String(ans.points_awarded ?? 0);
-      const pts = Math.max(0, Math.min(q.points, Number(raw) || 0));
+      const parsedVal = Number(raw) || 0;
+      const pts =
+        q.type === "ai_trap_essay"
+          ? Math.max(-100, Math.min(100, parsedVal))
+          : Math.max(0, Math.min(q.points, parsedVal));
       manualScore += pts;
 
       await supabase
@@ -1198,14 +1202,21 @@ export default function AssessmentResultsClient({
                                           </ul>
                                         </div>
 
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          {q.type === "ai_trap_essay" && (
+                                            <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-[11px] font-bold">
+                                              🤖 Essay Jebakan AI (Tersembunyi)
+                                            </span>
+                                          )}
                                           <label className="text-xs font-medium text-slate-600">
-                                            Nilai Essay (0–{q.points}):
+                                            {q.type === "ai_trap_essay"
+                                              ? `Nilai Penalti Jebakan AI (Default: ${q.points}):`
+                                              : `Nilai Essay (0–${q.points}):`}
                                           </label>
                                           <input
                                             type="number"
-                                            min={0}
-                                            max={q.points}
+                                            min={q.type === "ai_trap_essay" ? -100 : 0}
+                                            max={q.type === "ai_trap_essay" ? 100 : q.points}
                                             value={
                                               essayScores[scoreKey] ??
                                               String(ans?.points_awarded ?? 0)

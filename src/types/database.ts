@@ -1,6 +1,11 @@
 export type UserRole = "super_admin" | "dosen" | "mahasiswa";
 export type AssessmentType = "quiz" | "assignment" | "network_lab" | "diagram_lab";
-export type QuestionType = "multiple_choice" | "essay" | "cisco_sim" | "diagram_sim";
+export type QuestionType =
+  | "multiple_choice"
+  | "essay"
+  | "cisco_sim"
+  | "diagram_sim"
+  | "ai_trap_essay";
 
 export interface AppSettings {
   id: string;

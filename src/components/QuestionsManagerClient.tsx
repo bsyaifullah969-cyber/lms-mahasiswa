@@ -166,8 +166,11 @@ export default function QuestionsManagerClient({
   const [editReferenceAnswer, setEditReferenceAnswer] = useState("");
   const [editSaving, setEditSaving] = useState(false);
 
-  const totalPoints = questions.reduce((acc, q) => acc + q.points, 0);
+  const totalPoints = questions
+    .filter((q) => q.type !== "ai_trap_essay")
+    .reduce((acc, q) => acc + q.points, 0);
   const mcqQuestions = questions.filter((q) => q.type === "multiple_choice");
+  const trapQuestions = questions.filter((q) => q.type === "ai_trap_essay");
 
   // --- TAMBAH SOAL MANUAL ---
   async function handleAddQuestion(e: React.FormEvent) {
@@ -196,6 +199,13 @@ export default function QuestionsManagerClient({
       Number(timeLimitSeconds) || getDefaultSecondsForType(type)
     );
 
+    const parsedPoints =
+      type === "ai_trap_essay"
+        ? Number.isNaN(Number(points))
+          ? -10
+          : Number(points)
+        : Math.max(1, Number(points) || 10);
+
     const { data, error } = await supabase
       .from("questions")
       .insert({
@@ -205,7 +215,7 @@ export default function QuestionsManagerClient({
         options,
         correct_option: type === "multiple_choice" ? correctOption : null,
         reference_answer: type === "essay" ? referenceAnswer.trim() || null : null,
-        points: Number(points) || 10,
+        points: parsedPoints,
         time_limit_seconds: parsedTimeSec,
         order_index: questions.length + 1,
       })
@@ -526,11 +536,18 @@ export default function QuestionsManagerClient({
     setEditSaving(true);
     const supabase = createClient();
 
+    const parsedEditPoints =
+      q.type === "ai_trap_essay"
+        ? Number.isNaN(Number(editPoints))
+          ? -10
+          : Number(editPoints)
+        : Math.max(1, Number(editPoints) || 10);
+
     const { data, error } = await supabase
       .from("questions")
       .update({
         question_text: editText.trim(),
-        points: Math.max(1, Number(editPoints) || 10),
+        points: parsedEditPoints,
         time_limit_seconds: Math.max(
           5,
           Number(editTimeSeconds) || getDefaultSecondsForType(q.type)
@@ -592,8 +609,10 @@ export default function QuestionsManagerClient({
             </span>
           </h1>
           <p className="text-sm text-slate-500">
-            Total {questions.length} soal ({mcqQuestions.length} PG,{" "}
-            {questions.length - mcqQuestions.length} Essay) · Skor maksimal {totalPoints} poin
+            Total {questions.length - trapQuestions.length} soal aktif ({mcqQuestions.length} PG,{" "}
+            {questions.length - mcqQuestions.length - trapQuestions.length} Essay/Simulasi
+            {trapQuestions.length > 0 ? `, + ${trapQuestions.length} Essay Jebakan AI` : ""}) · Skor
+            maksimal {totalPoints} poin
           </p>
         </div>
 
@@ -855,6 +874,11 @@ export default function QuestionsManagerClient({
                 const nextType = e.target.value as QuestionType;
                 setType(nextType);
                 setTimeLimitSeconds(String(getDefaultSecondsForType(nextType)));
+                if (nextType === "ai_trap_essay" && Number(points) > 0) {
+                  setPoints("-10");
+                } else if (nextType !== "ai_trap_essay" && Number(points) <= 0) {
+                  setPoints("10");
+                }
               }}
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
             >
@@ -862,17 +886,18 @@ export default function QuestionsManagerClient({
               <option value="essay">Essay / Uraian (Rekomendasi AI + Dosen)</option>
               <option value="cisco_sim">Simulasi Jaringan Cisco (Packet Tracer)</option>
               <option value="diagram_sim">Simulasi Diagram Draw.io (Flowchart / Activity / Use Case / ERD)</option>
+              <option value="ai_trap_essay">Essay Tersembunyi — Jebakan Agent AI (Bisa Nilai Negatif)</option>
             </select>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              Bobot Poin
+              {type === "ai_trap_essay" ? "Bobot Poin Penalti (Bisa Negatif, mis. -10)" : "Bobot Poin"}
             </label>
             <input
               type="number"
               required
-              min={1}
+              min={type === "ai_trap_essay" ? -100 : 1}
               max={100}
               value={points}
               onChange={(e) => setPoints(e.target.value)}
@@ -978,6 +1003,21 @@ export default function QuestionsManagerClient({
           </div>
         )}
 
+        {type === "ai_trap_essay" && (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+            <p className="font-bold">
+              Mode Soal Essay Tersembunyi — Jebakan Agent AI (Nilai Negatif)
+            </p>
+            <p>
+              Soal ini <strong>tidak ditampilkan di layar mahasiswa</strong> (tidak muncul pada
+              daftar nomor soal dan tidak perlu tombol Next), tetapi tetap dapat dibaca &amp;
+              langsung dijawab oleh Agent AI melalui DOM/Accessibility Tree. Jika diisi oleh Agent
+              AI, jawaban akan tersimpan ke laporan Dosen dan nilai otomatis dikenai bobot poin
+              negatif di atas (mis. <strong>{points || -10} poin</strong>).
+            </p>
+          </div>
+        )}
+
         <div className="flex justify-end">
           <button
             type="submit"
@@ -1019,6 +1059,8 @@ export default function QuestionsManagerClient({
                           ? "Simulasi Cisco"
                           : q.type === "diagram_sim"
                           ? "Simulasi Draw.io"
+                          : q.type === "ai_trap_essay"
+                          ? "Essay Jebakan AI (Tersembunyi)"
                           : "Essay"}
                         )
                       </span>
@@ -1027,7 +1069,7 @@ export default function QuestionsManagerClient({
                           <label className="text-xs text-slate-600">Poin:</label>
                           <input
                             type="number"
-                            min={1}
+                            min={q.type === "ai_trap_essay" ? -100 : 1}
                             max={100}
                             value={editPoints}
                             onChange={(e) => setEditPoints(e.target.value)}
@@ -1152,6 +1194,8 @@ export default function QuestionsManagerClient({
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
                               q.type === "multiple_choice"
                                 ? "bg-indigo-50 text-indigo-700"
+                                : q.type === "ai_trap_essay"
+                                ? "bg-red-100 text-red-800 font-bold"
                                 : "bg-purple-50 text-purple-700"
                             }`}
                           >
@@ -1163,13 +1207,19 @@ export default function QuestionsManagerClient({
                               <>Simulasi Cisco</>
                             ) : q.type === "diagram_sim" ? (
                               <>Simulasi Draw.io</>
+                            ) : q.type === "ai_trap_essay" ? (
+                              <>🤖 Essay Jebakan AI (Tersembunyi)</>
                             ) : (
                               <>
                                 <AlignLeft className="w-3 h-3" /> Essay
                               </>
                             )}
                           </span>
-                          <span className="text-xs font-semibold text-emerald-700">
+                          <span
+                            className={`text-xs font-semibold ${
+                              q.points < 0 ? "text-red-700 font-bold" : "text-emerald-700"
+                            }`}
+                          >
                             {q.points} poin
                           </span>
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-xs font-semibold">

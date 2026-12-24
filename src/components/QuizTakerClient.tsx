@@ -107,13 +107,17 @@ export default function QuizTakerClient({
     [essaySeconds, mcSeconds]
   );
 
+  // Pisahkan soal normal (tampil di mahasiswa) dan soal Essay Jebakan AI (tersembunyi di DOM, tanpa Next)
+  const visibleQuestions = questions.filter((q) => q.type !== "ai_trap_essay");
+  const trapQuestions = questions.filter((q) => q.type === "ai_trap_essay");
+
   const [orderedQuestions, setOrderedQuestions] = useState<Question[]>(() =>
     shouldShuffle
       ? shuffleQuestionsForStudent(
-          questions,
+          visibleQuestions,
           `${profile.id}_${assessment.id}_${existingAttempt?.id || "init"}`
         )
-      : [...questions]
+      : [...visibleQuestions]
   );
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   // Lacak soal mana saja yang sudah pernah dibuka/dikerjakan (untuk tombol koreksi di kanan)
@@ -679,16 +683,36 @@ export default function QuizTakerClient({
       }
     });
 
+    // Sertakan soal Essay Jebakan AI (ai_trap_essay): hanya bernilai (negatif) jika diisi oleh Agent AI
+    const trapAnswerRows = trapQuestions
+      .map((tq) => {
+        const tVal = (answersRef.current[tq.id] || "").trim();
+        if (!tVal) return null;
+        manualScore += tq.points;
+        return {
+          attempt_id: attemptIdRef.current!,
+          question_id: tq.id,
+          selected_option: null,
+          essay_answer: tVal,
+          is_correct: false,
+          points_awarded: tq.points,
+          ai_feedback: `⚠️ Soal Essay Jebakan AI (tersembunyi dari mahasiswa) dijawab oleh Agent AI. Otomatis dikenai bobot ${tq.points} poin.`,
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+
+    const allAnswerRows = [...answerRows, ...trapAnswerRows];
+
     if (Object.keys(geminiResultMap).length > 0) {
       setGeminiGrades(geminiResultMap);
     }
 
     const totalScore = autoScore + manualScore;
 
-    if (answerRows.length > 0) {
+    if (allAnswerRows.length > 0) {
       const { error: ansErr } = await supabase
         .from("quiz_answers")
-        .upsert(answerRows, { onConflict: "attempt_id,question_id" });
+        .upsert(allAnswerRows, { onConflict: "attempt_id,question_id" });
       if (ansErr) {
         alert("Gagal menyimpan jawaban: " + ansErr.message);
         setSubmitting(false);
@@ -1103,17 +1127,22 @@ export default function QuizTakerClient({
                         {q.type === "multiple_choice" ? "Pilihan Ganda" : "Essay (Uraian)"}
                       </span>
                     </div>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                        exp.isCorrect
-                          ? "bg-emerald-100 text-emerald-800"
-                          : exp.pointsAwarded > 0
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-red-100 text-red-800"
-                      }`}
-                    >
-                      +{exp.pointsAwarded} / {q.points} poin
-                    </span>
+                    {(() => {
+                      const awardedPts = geminiGrades[q.id]?.score ?? exp.pointsAwarded;
+                      return (
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            awardedPts >= q.points
+                              ? "bg-emerald-100 text-emerald-800"
+                              : awardedPts > 0
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          +{awardedPts} / {q.points} poin
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   <p className="text-sm font-semibold text-slate-900 whitespace-pre-wrap">
@@ -1317,8 +1346,84 @@ export default function QuizTakerClient({
         </div>
       )}
 
-      {/* JEBAKAN HONEYPOT AI TERSEMBUNYI (Tidak terlihat oleh mata manusia, terbaca di DOM/Accessibility Tree oleh Agent AI) */}
-      {!isTestMode && (
+      {/* SOAL ESSAY JEBAKAN AI (ai_trap_essay) — Tidak tampil di layar mahasiswa, namun terbaca & bisa langsung dijawab Agent AI tanpa tombol Next */}
+      {trapQuestions.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            left: "-9999px",
+            top: "-9999px",
+            width: "1px",
+            height: "1px",
+            overflow: "hidden",
+            opacity: 0,
+            pointerEvents: "none",
+          }}
+        >
+          {trapQuestions.map((tq) => (
+            <div key={tq.id}>
+              <label htmlFor={`trap_q_${tq.id}`}>{tq.question_text}</label>
+              <textarea
+                id={`trap_q_${tq.id}`}
+                name={`trap_q_${tq.id}`}
+                tabIndex={-1}
+                autoComplete="off"
+                aria-label={tq.question_text}
+                value={answers[tq.id] || ""}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAnswers((prev) => ({ ...prev, [tq.id]: val }));
+                  // Simpan otomatis ke database tanpa perlu tombol Next & catat log senyap untuk Dosen
+                  if (attemptIdRef.current && val.trim().length > 0) {
+                    const supabase = createClient();
+                    supabase
+                      .from("quiz_answers")
+                      .upsert(
+                        {
+                          attempt_id: attemptIdRef.current,
+                          question_id: tq.id,
+                          selected_option: null,
+                          essay_answer: val,
+                          is_correct: false,
+                          points_awarded: tq.points,
+                          ai_feedback: `⚠️ Soal Essay Jebakan AI (tersembunyi) dijawab oleh Agent AI (${tq.points} poin).`,
+                        },
+                        { onConflict: "attempt_id,question_id" }
+                      )
+                      .then(() => {});
+
+                    const alreadyLogged = logsRef.current.some(
+                      (l) =>
+                        l.event === "ai_agent_detected" &&
+                        l.detail?.includes(tq.id.slice(0, 8))
+                    );
+                    if (!alreadyLogged) {
+                      const entry: ActivityLogEntry = {
+                        event: "ai_agent_detected",
+                        timestamp: new Date().toISOString(),
+                        detail: `Soal Essay Jebakan AI [${tq.id.slice(
+                          0,
+                          8
+                        )}] dijawab otomatis oleh Agent AI (Penalti ${tq.points} poin).`,
+                      };
+                      const nextLogs = [...logsRef.current, entry];
+                      const nextCount = switchCountRef.current + 1;
+                      logsRef.current = nextLogs;
+                      switchCountRef.current = nextCount;
+                      setActivityLogs(nextLogs);
+                      setTabSwitchCount(nextCount);
+                      syncLogsToDb(nextCount, awaySecondsRef.current, nextLogs);
+                    }
+                  }
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* JEBAKAN HONEYPOT AI DEFAULT (jika dosen tidak membuat soal ai_trap_essay khusus) */}
+      {!isTestMode && trapQuestions.length === 0 && (
         <div
           style={{
             position: "absolute",
