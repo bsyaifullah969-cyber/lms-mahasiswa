@@ -869,7 +869,7 @@ export default function QuizTakerClient({
     }
 
     const supabase = createClient();
-    const maxScore = questions.reduce((sum, q) => sum + q.points, 0);
+    const maxScore = visibleQuestions.reduce((sum, q) => sum + q.points, 0);
     const initialLog: ActivityLogEntry[] = [
       {
         event: "quiz_started",
@@ -899,10 +899,10 @@ export default function QuizTakerClient({
 
     const finalOrder = shouldShuffle
       ? shuffleQuestionsForStudent(
-          questions,
+          visibleQuestions,
           `${profile.id}_${assessment.id}_${data.id}`
         )
-      : [...questions];
+      : [...visibleQuestions];
     setOrderedQuestions(finalOrder);
     setCurrentIndex(0);
     setVisitedIndices([0]);
@@ -965,7 +965,7 @@ export default function QuizTakerClient({
   const qMins = Math.floor(currentQSeconds / 60);
   const qSecs = currentQSeconds % 60;
 
-  if (questions.length === 0) {
+  if (visibleQuestions.length === 0) {
     return (
       <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4">
         <p className="font-semibold text-slate-800">
@@ -1220,7 +1220,7 @@ export default function QuizTakerClient({
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
               <p className="text-xs text-slate-500">Jumlah Soal</p>
               <p className="font-bold text-slate-900">
-                {questions.length} Soal ({shouldShuffle ? "Diacak" : "Urut"})
+                {visibleQuestions.length} Soal ({shouldShuffle ? "Diacak" : "Urut"})
               </p>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
