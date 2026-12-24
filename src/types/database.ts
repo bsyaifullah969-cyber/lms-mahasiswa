@@ -88,6 +88,7 @@ export interface Assessment {
   is_published: boolean;
   shuffle_questions?: boolean;
   require_camera?: boolean;
+  require_remote_check?: boolean;
   submission_mode?: "individual" | "group";
   reference_assessment_id?: string | null;
   lab_instructions?: string | null;

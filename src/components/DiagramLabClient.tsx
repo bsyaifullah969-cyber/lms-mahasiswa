@@ -58,6 +58,8 @@ export default function DiagramLabClient({
   const isReadOnly = mode === "review" || submitted;
   const requireCamera =
     mode === "student" && !submitted && assessment.require_camera !== false;
+  const requireRemoteCheck =
+    mode === "student" && !submitted && assessment.require_remote_check !== false;
 
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
   const [cameraStatusLabel, setCameraStatusLabel] = useState<string>(
@@ -65,7 +67,7 @@ export default function DiagramLabClient({
   );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
-  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(mode === "student");
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(requireRemoteCheck);
   const [started, setStarted] = useState<boolean>(mode !== "student" || submitted);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
@@ -271,7 +273,7 @@ export default function DiagramLabClient({
             />
           )}
 
-          {mode === "student" && (
+          {requireRemoteCheck && (
             <RemoteCheckBanner
               onStatusChange={(remote) => setIsRemoteBlocked(remote)}
             />
@@ -279,19 +281,19 @@ export default function DiagramLabClient({
 
           <button
             type="button"
-            disabled={(mode === "student" && isRemoteBlocked) || (requireCamera && !cameraReady)}
+            disabled={(requireRemoteCheck && isRemoteBlocked) || (requireCamera && !cameraReady)}
             onClick={() => setStarted(true)}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {requireCamera && !cameraReady ? (
               <Loader2 className="w-4 h-4 animate-spin" />
-            ) : mode === "student" && isRemoteBlocked ? (
+            ) : requireRemoteCheck && isRemoteBlocked ? (
               <ShieldAlert className="w-4 h-4" />
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            {mode === "student" && isRemoteBlocked
-              ? "Tidak Dapat Memulai — Browser dalam Kondisi Remote"
+            {requireRemoteCheck && isRemoteBlocked
+              ? "Selesaikan Verifikasi Geser CDP di Atas"
               : requireCamera && !cameraReady
               ? cameraStatusLabel || "Memproses Data Training Wajah..."
               : "Mulai Praktikum Diagram"}

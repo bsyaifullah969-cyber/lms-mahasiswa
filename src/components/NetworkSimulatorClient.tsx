@@ -159,8 +159,10 @@ export default function NetworkSimulatorClient({
   });
 
   // Pisahkan selectedNodeId (highlight di kanvas) vs configNodeId (buka panel konfigurasi via DOUBLE KLIK)
+  const requireRemoteCheck =
+    mode === "student" && !submitted && assessment.require_remote_check !== false;
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(mode === "student");
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(requireRemoteCheck);
   const [configNodeId, setConfigNodeId] = useState<string | null>(null);
   const [cableStartId, setCableStartId] = useState<string | null>(null);
   const [pduStartId, setPduStartId] = useState<string | null>(null);
@@ -1549,7 +1551,7 @@ export default function NetworkSimulatorClient({
             />
           )}
 
-          {mode === "student" && (
+          {requireRemoteCheck && (
             <RemoteCheckBanner
               onStatusChange={(remote) => setIsRemoteBlocked(remote)}
             />
@@ -1557,19 +1559,19 @@ export default function NetworkSimulatorClient({
 
           <button
             type="button"
-            disabled={(mode === "student" && isRemoteBlocked) || (requireCamera && !cameraReady)}
+            disabled={(requireRemoteCheck && isRemoteBlocked) || (requireCamera && !cameraReady)}
             onClick={handleStartLab}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {requireCamera && !cameraReady ? (
               <Loader2 className="w-4 h-4 animate-spin" />
-            ) : mode === "student" && isRemoteBlocked ? (
+            ) : requireRemoteCheck && isRemoteBlocked ? (
               <ShieldAlert className="w-4 h-4" />
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            {mode === "student" && isRemoteBlocked
-              ? "Tidak Dapat Memulai — Browser dalam Kondisi Remote"
+            {requireRemoteCheck && isRemoteBlocked
+              ? "Selesaikan Verifikasi Geser CDP di Atas"
               : requireCamera && !cameraReady
               ? cameraStatusLabel || "Memproses Data Training Wajah..."
               : "Masuk Layar Penuh & Mulai Praktikum"}

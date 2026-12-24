@@ -25,6 +25,8 @@ import {
   Camera,
   CameraOff,
   Clock,
+  ShieldCheck,
+  ShieldOff,
 } from "lucide-react";
 
 interface Props {
@@ -60,6 +62,27 @@ export default function QuestionsManagerClient({
     assessment.require_camera !== false
   );
   const [togglingCamera, setTogglingCamera] = useState(false);
+  const [requireRemoteCheck, setRequireRemoteCheck] = useState<boolean>(
+    assessment.require_remote_check !== false
+  );
+  const [togglingRemote, setTogglingRemote] = useState(false);
+
+  async function handleToggleRemoteCheck() {
+    const next = !requireRemoteCheck;
+    setTogglingRemote(true);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ require_remote_check: next })
+      .eq("id", assessment.id);
+    setTogglingRemote(false);
+    if (error) {
+      alert("Gagal mengubah status Cek CDP/Geser: " + error.message);
+      return;
+    }
+    setRequireRemoteCheck(next);
+    router.refresh();
+  }
 
   async function handleToggleCamera() {
     const next = !requireCamera;
@@ -594,6 +617,26 @@ export default function QuestionsManagerClient({
               <CameraOff className="w-4 h-4" />
             )}
             {requireCamera ? "Kamera: ON" : "Kamera: OFF"}
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleRemoteCheck}
+            disabled={togglingRemote}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold cursor-pointer transition ${
+              requireRemoteCheck
+                ? "bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200"
+                : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+            }`}
+            title="Aktifkan / nonaktifkan cek Remote/CDP & tombol geser verifikasi manusia"
+          >
+            {togglingRemote ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : requireRemoteCheck ? (
+              <ShieldCheck className="w-4 h-4" />
+            ) : (
+              <ShieldOff className="w-4 h-4" />
+            )}
+            {requireRemoteCheck ? "Geser CDP: ON" : "Geser CDP: OFF"}
           </button>
           {!isPublished ? (
             <button

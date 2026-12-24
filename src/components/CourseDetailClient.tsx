@@ -47,6 +47,8 @@ import {
   X,
   Camera,
   CameraOff,
+  ShieldCheck,
+  ShieldOff,
 } from "lucide-react";
 
 interface Props {
@@ -131,12 +133,14 @@ export default function CourseDetailClient({
   const [asPublishNow, setAsPublishNow] = useState(false);
   const [asShuffleQuestions, setAsShuffleQuestions] = useState(true);
   const [asRequireCamera, setAsRequireCamera] = useState(true);
+  const [asRequireRemoteCheck, setAsRequireRemoteCheck] = useState(true);
   const [asSubmissionMode, setAsSubmissionMode] = useState<"individual" | "group">("individual");
   const [asReferenceAssessmentId, setAsReferenceAssessmentId] = useState<string>("");
   const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
   const [togglingCameraId, setTogglingCameraId] = useState<string | null>(null);
+  const [togglingRemoteId, setTogglingRemoteId] = useState<string | null>(null);
 
   // Modal Edit Waktu Pengerjaan (Quiz & Praktikum)
   const [editingTimeAsmt, setEditingTimeAsmt] = useState<Assessment | null>(null);
@@ -145,6 +149,7 @@ export default function CourseDetailClient({
   const [editTimeUnlimited, setEditTimeUnlimited] = useState(false);
   const [editTimeShuffle, setEditTimeShuffle] = useState(true);
   const [editTimeRequireCamera, setEditTimeRequireCamera] = useState(true);
+  const [editTimeRequireRemote, setEditTimeRequireRemote] = useState(true);
   const [editTimeMcSecs, setEditTimeMcSecs] = useState("60");
   const [editTimeEssaySecs, setEditTimeEssaySecs] = useState("180");
   const [savingTime, setSavingTime] = useState(false);
@@ -289,6 +294,7 @@ export default function CourseDetailClient({
         is_published: asType === "assignment" ? true : asPublishNow,
         shuffle_questions: asType === "quiz" ? asShuffleQuestions : true,
         require_camera: asType !== "assignment" ? asRequireCamera : false,
+        require_remote_check: asType !== "assignment" ? asRequireRemoteCheck : false,
         submission_mode: asType === "assignment" ? asSubmissionMode : "individual",
         reference_assessment_id:
           asType === "quiz" && asReferenceAssessmentId ? asReferenceAssessmentId : null,
@@ -369,6 +375,29 @@ export default function CourseDetailClient({
     router.refresh();
   }
 
+  async function handleToggleRemoteCheck(a: Assessment) {
+    const nextRemote = a.require_remote_check === false ? true : false;
+    setTogglingRemoteId(a.id);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ require_remote_check: nextRemote })
+      .eq("id", a.id);
+    setTogglingRemoteId(null);
+
+    if (error) {
+      alert("Gagal mengubah pengaturan Geser CDP: " + error.message);
+      return;
+    }
+
+    setAssessments((prev) =>
+      prev.map((item) =>
+        item.id === a.id ? { ...item, require_remote_check: nextRemote } : item
+      )
+    );
+    router.refresh();
+  }
+
   function openEditTimeModal(a: Assessment) {
     setEditingTimeAsmt(a);
     // Konversi ISO ke format datetime-local (YYYY-MM-DDTHH:mm)
@@ -384,6 +413,7 @@ export default function CourseDetailClient({
     setEditTimeUnlimited(isUnlimited);
     setEditTimeShuffle(a.shuffle_questions !== false);
     setEditTimeRequireCamera(a.require_camera !== false);
+    setEditTimeRequireRemote(a.require_remote_check !== false);
     setEditTimeDuration(String(a.duration_minutes || 60));
     setEditTimeMcSecs(String(a.mc_seconds ?? 60));
     setEditTimeEssaySecs(String(a.essay_seconds ?? 180));
@@ -403,6 +433,7 @@ export default function CourseDetailClient({
           ? null
           : Math.max(5, Number(editTimeDuration) || 60),
       require_camera: editTimeRequireCamera,
+      require_remote_check: editTimeRequireRemote,
     };
     if (editingTimeAsmt.type === "quiz") {
       updatePayload.mc_seconds = Math.max(10, Number(editTimeMcSecs) || 60);
@@ -1163,6 +1194,15 @@ export default function CourseDetailClient({
                         />
                         Wajib ON Kamera &amp; Deteksi AI (Menunduk / Memotret Layar)
                       </label>
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={asRequireRemoteCheck}
+                          onChange={(e) => setAsRequireRemoteCheck(e.target.checked)}
+                          className="accent-indigo-600 rounded"
+                        />
+                        Wajib Cek Remote/CDP &amp; Tombol Geser Manusia
+                      </label>
                     </div>
                     <div className="md:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1564,6 +1604,32 @@ export default function CourseDetailClient({
                                 <CameraOff className="w-3.5 h-3.5" />
                               )}
                               {a.require_camera !== false ? "Kamera: ON" : "Kamera: OFF"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleRemoteCheck(a)}
+                              disabled={togglingRemoteId === a.id}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                                a.require_remote_check !== false
+                                  ? "bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200"
+                                  : "bg-slate-100 hover:bg-slate-200 text-slate-600"
+                              }`}
+                              title={
+                                a.require_remote_check !== false
+                                  ? "Klik untuk menonaktifkan tombol geser CDP / cek remote"
+                                  : "Klik untuk mengaktifkan tombol geser CDP / cek remote"
+                              }
+                            >
+                              {togglingRemoteId === a.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : a.require_remote_check !== false ? (
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                              ) : (
+                                <ShieldOff className="w-3.5 h-3.5" />
+                              )}
+                              {a.require_remote_check !== false
+                                ? "Geser CDP: ON"
+                                : "Geser CDP: OFF"}
                             </button>
                             <button
                               type="button"
@@ -2336,6 +2402,15 @@ export default function CourseDetailClient({
                     className="accent-indigo-600 rounded"
                   />
                   Wajib ON Kamera &amp; Deteksi AI (Menunduk / Memotret Layar)
+                </label>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={editTimeRequireRemote}
+                    onChange={(e) => setEditTimeRequireRemote(e.target.checked)}
+                    className="accent-indigo-600 rounded"
+                  />
+                  Aktifkan Tombol Geser CDP &amp; Cek Remote Browser
                 </label>
                 {editingTimeAsmt.type === "quiz" && (
                   <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">

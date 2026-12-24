@@ -79,13 +79,14 @@ export default function QuizTakerClient({
   const essaySeconds = Math.max(15, assessment.essay_seconds ?? 180);
   const shouldShuffle = assessment.shuffle_questions !== false;
   const requireCamera = assessment.require_camera !== false;
+  const requireRemoteCheck = !isTestMode && assessment.require_remote_check !== false;
   const [cameraReady, setCameraReady] = useState<boolean>(!requireCamera);
   const [cameraStatusLabel, setCameraStatusLabel] = useState<string>(
     requireCamera ? "Mempersiapkan Kamera & Data Training..." : ""
   );
   const [cameraPaused, setCameraPaused] = useState<boolean>(false);
   const [cameraPauseReason, setCameraPauseReason] = useState<string>("");
-  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(!isTestMode);
+  const [isRemoteBlocked, setIsRemoteBlocked] = useState<boolean>(requireRemoteCheck);
   const [remoteBlockReason, setRemoteBlockReason] = useState<string>(
     "Memeriksa keamanan browser..."
   );
@@ -1236,7 +1237,7 @@ export default function QuizTakerClient({
             </ul>
           </div>
 
-          {!isTestMode && (
+          {requireRemoteCheck && (
             <RemoteCheckBanner
               onStatusChange={(blocked, reasons) => {
                 setIsRemoteBlocked(blocked);
@@ -1247,17 +1248,17 @@ export default function QuizTakerClient({
 
           <button
             onClick={handleStartQuiz}
-            disabled={starting || (!isTestMode && isRemoteBlocked) || (requireCamera && !cameraReady)}
+            disabled={starting || (requireRemoteCheck && isRemoteBlocked) || (requireCamera && !cameraReady)}
             className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             {starting || (requireCamera && !cameraReady) ? (
               <Loader2 className="w-4 h-4 animate-spin" />
-            ) : !isTestMode && isRemoteBlocked ? (
+            ) : requireRemoteCheck && isRemoteBlocked ? (
               <ShieldAlert className="w-4 h-4" />
             ) : (
               <Maximize2 className="w-4 h-4" />
             )}
-            {!isTestMode && isRemoteBlocked
+            {requireRemoteCheck && isRemoteBlocked
               ? remoteBlockReason
               : starting
               ? "Memulai Ujian..."
