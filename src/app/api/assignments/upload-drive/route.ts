@@ -271,26 +271,66 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Matakuliah tidak ditemukan." }, { status: 404 });
     }
 
-    // Jika mode kelompok, wajib ketua kelompok yang mengumpulkan
+    // Jika mode kelompok, semua anggota kelompok (ketua maupun anggota) boleh mengupload.
+    // Namun jika salah satu anggota kelompok sudah mengupload, anggota lain tidak perlu/tidak boleh upload ganda.
     let resolvedGroupId: string | null = null;
     let groupLabel = "";
     if (assessment.submission_mode === "group") {
-      const { data: grp } = await admin
-        .from("assessment_groups")
-        .select("id, name, leader_id")
-        .eq("assessment_id", assessmentId)
-        .eq("leader_id", user.id)
-        .maybeSingle();
+      const [{ data: ledGrp }, { data: memRows }] = await Promise.all([
+        admin
+          .from("assessment_groups")
+          .select("id, name, leader_id")
+          .eq("assessment_id", assessmentId)
+          .eq("leader_id", user.id)
+          .maybeSingle(),
+        admin
+          .from("assessment_group_members")
+          .select("group:assessment_groups!inner(id, name, leader_id, assessment_id)")
+          .eq("student_id", user.id)
+          .eq("group.assessment_id", assessmentId)
+          .limit(1),
+      ]);
+
+      const memGrpRaw = memRows?.[0]?.group as unknown;
+      const memGrp = (Array.isArray(memGrpRaw) ? memGrpRaw[0] : memGrpRaw) as
+        | { id: string; name: string; leader_id: string }
+        | null
+        | undefined;
+      const grp = ledGrp || memGrp || null;
 
       if (!grp || (groupId && grp.id !== groupId)) {
         return NextResponse.json(
           {
             error:
-              "Penugasan ini bertipe Kelompok. Hanya Ketua Kelompok yang diizinkan mengupload tugas.",
+              "Penugasan ini bertipe Kelompok. Anda belum terdaftar sebagai anggota kelompok mana pun pada penugasan ini.",
           },
           { status: 403 }
         );
       }
+
+      // Cek apakah anggota lain dalam kelompok ini sudah mengupload
+      const { data: existingGrpSub } = await admin
+        .from("assignment_submissions")
+        .select("id, student_id, student:profiles!assignment_submissions_student_id_fkey(full_name)")
+        .eq("assessment_id", assessmentId)
+        .eq("group_id", grp.id)
+        .maybeSingle();
+
+      if (existingGrpSub && existingGrpSub.student_id !== user.id) {
+        const uploaderRaw = existingGrpSub.student as unknown;
+        const uploader = (Array.isArray(uploaderRaw) ? uploaderRaw[0] : uploaderRaw) as {
+          full_name?: string;
+        } | null;
+        return NextResponse.json(
+          {
+            error: `Tugas kelompok "${grp.name}" sudah dikumpulkan oleh ${
+              uploader?.full_name || "anggota kelompok lain"
+            }. Anggota lain tidak perlu mengupload lagi.`,
+          },
+          { status: 409 }
+        );
+      }
+
       resolvedGroupId = grp.id;
       groupLabel = grp.name;
     }

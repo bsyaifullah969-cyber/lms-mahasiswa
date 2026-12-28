@@ -69,11 +69,11 @@ export default async function AssignmentSubmitPage({
     if (myGroup) {
       const { data: grpSub } = await supabase
         .from("assignment_submissions")
-        .select("*")
+        .select("*, student:profiles!assignment_submissions_student_id_fkey(*)")
         .eq("assessment_id", assessmentId)
         .or(`group_id.eq.${myGroup.id},student_id.eq.${myGroup.leader_id}`)
         .maybeSingle();
-      existingSubmission = (grpSub as AssignmentSubmission) || null;
+      existingSubmission = (grpSub as unknown as AssignmentSubmission) || null;
     }
   } else {
     const { data: existing } = await supabase

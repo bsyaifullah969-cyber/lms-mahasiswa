@@ -144,8 +144,12 @@ export default function AssignmentSubmitClient({
       setErrorMsg("Pilih file tugas yang akan diupload.");
       return;
     }
-    if (isGroupMode && !isGroupLeader) {
-      setErrorMsg("Hanya Ketua Kelompok yang dapat mengumpulkan tugas kelompok.");
+    if (isGroupMode && !myGroup) {
+      setErrorMsg("Anda belum tergabung dalam kelompok pada penugasan ini.");
+      return;
+    }
+    if (isGroupMode && submission && submission.student_id !== profile.id) {
+      setErrorMsg("Tugas kelompok Anda sudah dikumpulkan oleh anggota lain. Anda tidak perlu upload lagi.");
       return;
     }
 
@@ -183,7 +187,16 @@ export default function AssignmentSubmitClient({
     }
   }
 
-  const canSubmit = !isPastDue && (!isGroupMode || isGroupLeader);
+  const submittedByOtherMember =
+    isGroupMode && !!submission && submission.student_id !== profile.id;
+  const uploaderObj = submission?.student
+    ? Array.isArray(submission.student)
+      ? submission.student[0]
+      : submission.student
+    : null;
+  const canSubmit =
+    !isPastDue &&
+    (!isGroupMode || (!!myGroup && !submittedByOtherMember));
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
@@ -344,13 +357,11 @@ export default function AssignmentSubmitClient({
                   </div>
                 )}
 
-                {!isGroupLeader && (
-                  <div className="p-2.5 rounded-lg bg-white/80 border border-purple-200 text-xs text-purple-900">
-                    ℹ️ Pada penugasan kelompok, <strong>cukup Ketua Kelompok</strong> (
-                    {myGroup.leader?.full_name}) yang mengupload file tugas. Status &amp; nilai
-                    kelompok akan otomatis tampil di sini untuk seluruh anggota.
-                  </div>
-                )}
+                <div className="p-2.5 rounded-lg bg-white/80 border border-purple-200 text-xs text-purple-900">
+                  ℹ️ Pada penugasan kelompok, <strong>semua anggota kelompok dapat mengupload tugas</strong>.
+                  Jika salah satu anggota sudah mengupload, anggota lain tidak perlu mengupload lagi
+                  dan nilai kelompok akan otomatis berlaku untuk seluruh anggota.
+                </div>
               </>
             )}
           </div>
@@ -364,9 +375,24 @@ export default function AssignmentSubmitClient({
               {isGroupMode ? "Penugasan Kelompok Sudah Dikumpulkan" : "Penugasan Sudah Dikumpulkan"}
             </p>
             <p className="text-xs text-emerald-700">
-              Tersimpan di Google Drive pada{" "}
-              {new Date(submission.submitted_at).toLocaleString("id-ID")}
+              {isGroupMode && uploaderObj?.full_name ? (
+                <>
+                  Dikumpulkan oleh <strong>{uploaderObj.full_name}</strong> · Tersimpan di Google
+                  Drive pada {new Date(submission.submitted_at).toLocaleString("id-ID")}
+                </>
+              ) : (
+                <>
+                  Tersimpan di Google Drive pada{" "}
+                  {new Date(submission.submitted_at).toLocaleString("id-ID")}
+                </>
+              )}
             </p>
+            {submittedByOtherMember && (
+              <p className="text-xs font-semibold text-emerald-900 bg-emerald-100/80 px-3 py-1.5 rounded-lg">
+                ✓ Tugas kelompok Anda sudah dikumpulkan oleh anggota lain — Anda tidak perlu
+                mengupload lagi.
+              </p>
+            )}
             <a
               href={submission.file_url}
               target="_blank"

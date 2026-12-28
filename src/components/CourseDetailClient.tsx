@@ -1250,7 +1250,7 @@ export default function CourseDetailClient({
                         Individu — Setiap mahasiswa mengumpulkan file masing-masing
                       </option>
                       <option value="group">
-                        Kelompok — Dosen pilih Ketua Kelompok, Ketua pilih Anggota &amp; cukup Ketua yang mengumpulkan
+                        Kelompok — Semua anggota bisa upload; jika salah satu sudah upload, anggota lain tidak perlu upload lagi
                       </option>
                     </select>
                   </div>

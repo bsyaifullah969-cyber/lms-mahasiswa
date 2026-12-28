@@ -1865,9 +1865,9 @@ export default function AssessmentResultsClient({
                   Kelola Kelompok &amp; Pilih Ketua Kelompok
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Tentukan Ketua Kelompok untuk setiap kelompok. Setelah Ketua dipilih, Ketua
-                  Kelompok dapat memilih anggotanya sendiri dan hanya Ketua Kelompok yang perlu
-                  mengumpulkan file tugas (masuk ke Google Drive).
+                  Tentukan kelompok melalui form manual atau import Excel. Semua anggota kelompok
+                  dapat mengupload file tugas ke Google Drive — jika salah satu anggota sudah
+                  mengupload, anggota lain tidak perlu upload lagi.
                 </p>
               </div>
 
@@ -2119,8 +2119,12 @@ export default function AssessmentResultsClient({
               {submissions.map((sub) => {
               const st = Array.isArray(sub.student) ? sub.student[0] : sub.student;
               const subGroup =
-                groups.find((g) => g.id === sub.group_id || g.leader_id === sub.student_id) ||
-                null;
+                groups.find(
+                  (g) =>
+                    g.id === sub.group_id ||
+                    g.leader_id === sub.student_id ||
+                    (g.members || []).some((m) => m.student_id === sub.student_id)
+                ) || null;
               const edit = subGrades[sub.id] || { grade: "", feedback: "" };
               return (
                 <div
@@ -2137,7 +2141,11 @@ export default function AssessmentResultsClient({
                         )}
                         <h3 className="font-bold text-slate-900">
                           {st?.full_name || "Mahasiswa"}
-                          {subGroup ? " (Ketua)" : ""}
+                          {subGroup
+                            ? subGroup.leader_id === sub.student_id
+                              ? " (Ketua · Pengumpul)"
+                              : " (Anggota · Pengumpul)"
+                            : ""}
                         </h3>
                         {st?.nim && (
                           <span className="font-mono text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
