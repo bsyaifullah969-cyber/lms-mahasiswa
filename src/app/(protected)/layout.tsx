@@ -8,29 +8,21 @@ export default async function ProtectedLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const profile = await requireProfile();
   const supabase = await createClient();
 
-  let academicSettings: AppSettings = {
-    id: "active",
-    academic_year: "2025/2026",
-    semester_type: "Ganjil",
-    updated_at: new Date().toISOString(),
-    updated_by: null,
-  };
+  const [profile, settingsRes] = await Promise.all([
+    requireProfile(),
+    supabase.from("app_settings").select("*").eq("id", "active").maybeSingle(),
+  ]);
 
-  try {
-    const { data } = await supabase
-      .from("app_settings")
-      .select("*")
-      .eq("id", "active")
-      .maybeSingle();
-    if (data) {
-      academicSettings = data as AppSettings;
-    }
-  } catch {
-    // fallback if migration_v7 has not been executed yet
-  }
+  const academicSettings: AppSettings =
+    (settingsRes.data as AppSettings | null) || {
+      id: "active",
+      academic_year: "2025/2026",
+      semester_type: "Ganjil",
+      updated_at: new Date().toISOString(),
+      updated_by: null,
+    };
 
   return (
     <AppShell profile={profile} initialAcademicSettings={academicSettings}>

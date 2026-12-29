@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
 import type {
   Assessment,
@@ -478,7 +477,8 @@ export default function CourseDetailClient({
   }
 
   // --- HANDLERS EXCEL MAHASISWA ---
-  function handleDownloadTemplate() {
+  async function handleDownloadTemplate() {
+    const XLSX = await import("xlsx");
     const sampleData = [
       { Nama: "Ahmad Fauzi", NIM: "202401001", Prodi: "Sistem Informasi", Kelas: "Kelas A" },
       { Nama: "Siti Rahmawati", NIM: "202401002", Prodi: "Sistem Informasi", Kelas: "Kelas B" },
@@ -497,7 +497,8 @@ export default function CourseDetailClient({
     setImportMessage(null);
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
+      const XLSX = await import("xlsx");
       const data = evt.target?.result;
       const workbook = XLSX.read(data, { type: "array" });
       const sheetName = workbook.SheetNames[0];
@@ -758,11 +759,12 @@ export default function CourseDetailClient({
     return (stA?.nim || "").localeCompare(stB?.nim || "");
   });
 
-  function handleExportGradesExcel() {
+  async function handleExportGradesExcel() {
     if (sortedEnrollments.length === 0) {
       alert("Belum ada mahasiswa yang terdaftar pada matakuliah ini.");
       return;
     }
+    const XLSX = await import("xlsx");
 
     // Format kolom: NO | NIM | Nama | Jenis Asesmen 1 | Jenis Asesmen 2 | ...
     const rows = sortedEnrollments.map((en, idx) => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import * as XLSX from "xlsx";
+import type * as XLSXType from "xlsx";
 import { extractAngkatanFromNim } from "@/lib/academic";
 import type {
   Assessment,
@@ -130,15 +130,16 @@ export default function GradesOverviewClient({
   }
 
   // Export Excel dengan header 2 baris (merged cells: Nama Matakuliah di baris 1, Jenis Ujian di baris 2)
-  function handleExportExcel() {
+  async function handleExportExcel() {
     if (filteredStudents.length === 0 || courseGroups.length === 0) {
       alert("Tidak ada data nilai untuk diekspor.");
       return;
     }
+    const XLSX = await import("xlsx");
 
     const row1: (string | number)[] = ["No", "NIM", "Nama", "Prodi"];
     const row2: (string | number)[] = ["", "", "", ""];
-    const merges: XLSX.Range[] = [
+    const merges: XLSXType.Range[] = [
       { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } }, // No
       { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } }, // NIM
       { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } }, // Nama

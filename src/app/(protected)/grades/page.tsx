@@ -1,4 +1,4 @@
-import { requireProfile } from "@/lib/auth";
+import { PROFILE_PUBLIC_COLUMNS, requireProfile } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import GradesOverviewClient from "@/components/GradesOverviewClient";
 import type {
@@ -39,7 +39,7 @@ export default async function GradesPage() {
     const [{ data: assessmentsData }, { data: enrollmentsData }] = await Promise.all([
       supabase
         .from("assessments")
-        .select("*")
+        .select("id, course_id, title, type, due_date, is_published, submission_mode, created_at")
         .in("course_id", courseIds)
         .order("created_at", { ascending: true }),
       profile.role === "mahasiswa"
@@ -50,7 +50,9 @@ export default async function GradesPage() {
             .eq("student_id", profile.id)
         : supabase
             .from("enrollments")
-            .select("course_id, student_id, student:profiles!enrollments_student_id_fkey(*)")
+            .select(
+              `course_id, student_id, student:profiles!enrollments_student_id_fkey(${PROFILE_PUBLIC_COLUMNS})`
+            )
             .in("course_id", courseIds),
     ]);
 
@@ -85,23 +87,25 @@ export default async function GradesPage() {
         await Promise.all([
           supabase
             .from("quiz_attempts")
-            .select("*")
+            .select(
+              "id, assessment_id, student_id, status, total_score, max_score, submitted_at, is_test_attempt"
+            )
             .in("assessment_id", assessmentIds)
             .eq("is_test_attempt", false)
             .eq("status", "submitted")
             .order("submitted_at", { ascending: false }),
           supabase
             .from("assignment_submissions")
-            .select("*")
+            .select("id, assessment_id, student_id, group_id, grade, submitted_at")
             .in("assessment_id", assessmentIds),
           supabase
             .from("network_lab_submissions")
-            .select("*")
+            .select("id, assessment_id, student_id, status, grade, submitted_at")
             .in("assessment_id", assessmentIds),
         ]);
-      attempts = (attemptsData as QuizAttempt[]) || [];
-      submissions = (submissionsData as AssignmentSubmission[]) || [];
-      labSubmissions = (labData as NetworkLabSubmission[]) || [];
+      attempts = (attemptsData as unknown as QuizAttempt[]) || [];
+      submissions = (submissionsData as unknown as AssignmentSubmission[]) || [];
+      labSubmissions = (labData as unknown as NetworkLabSubmission[]) || [];
     }
   }
 

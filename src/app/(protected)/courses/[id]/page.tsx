@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireProfile } from "@/lib/auth";
+import { PROFILE_PUBLIC_COLUMNS, requireProfile } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import CourseDetailClient from "@/components/CourseDetailClient";
 import type {
@@ -57,20 +57,24 @@ export default async function CourseDetailPage({
       .order("created_at", { ascending: false }),
     supabase
       .from("assessments")
-      .select("*")
+      .select(
+        "id, course_id, title, description, type, due_date, duration_minutes, mc_seconds, essay_seconds, max_attempts, is_published, shuffle_questions, require_camera, require_remote_check, submission_mode, reference_assessment_id, lab_instructions, created_by, created_at"
+      )
       .eq("course_id", id)
       .order("created_at", { ascending: true }),
     canManage
       ? supabase
           .from("enrollments")
-          .select("*, student:profiles!enrollments_student_id_fkey(*)")
+          .select(
+            `id, course_id, student_id, enrolled_at, student:profiles!enrollments_student_id_fkey(${PROFILE_PUBLIC_COLUMNS})`
+          )
           .eq("course_id", id)
           .order("enrolled_at", { ascending: false })
       : Promise.resolve({ data: [] }),
     canManage
       ? supabase
           .from("profiles")
-          .select("*")
+          .select(PROFILE_PUBLIC_COLUMNS)
           .eq("role", "mahasiswa")
           .order("nim", { ascending: true })
       : Promise.resolve({ data: [] }),
@@ -91,6 +95,13 @@ export default async function CourseDetailPage({
   let courseSubmissions: AssignmentSubmission[] = [];
   let courseLabSubmissions: NetworkLabSubmission[] = [];
 
+  const ATTEMPT_LIGHT_COLS =
+    "id, assessment_id, student_id, started_at, submitted_at, status, auto_score, manual_score, total_score, max_score, tab_switch_count, total_away_seconds, penalty_points, penalty_approved, penalty_approved_at, is_test_attempt";
+  const SUB_LIGHT_COLS =
+    "id, assessment_id, student_id, group_id, file_url, file_name, drive_file_id, notes, submitted_at, grade, feedback";
+  const LAB_LIGHT_COLS =
+    "id, assessment_id, student_id, status, tab_switch_count, total_away_seconds, grade, feedback, last_saved_at, submitted_at";
+
   if (assessmentIds.length > 0) {
     if (profile.role === "mahasiswa") {
       const [
@@ -101,14 +112,14 @@ export default async function CourseDetailPage({
       ] = await Promise.all([
         supabase
           .from("quiz_attempts")
-          .select("*")
+          .select(ATTEMPT_LIGHT_COLS)
           .in("assessment_id", assessmentIds)
           .eq("student_id", profile.id)
           .eq("is_test_attempt", false)
           .order("started_at", { ascending: false }),
         supabase
           .from("assignment_submissions")
-          .select("*")
+          .select(SUB_LIGHT_COLS)
           .in("assessment_id", assessmentIds)
           .eq("student_id", profile.id),
         supabase
@@ -118,36 +129,36 @@ export default async function CourseDetailPage({
           .eq("student_id", profile.id),
         supabase
           .from("network_lab_submissions")
-          .select("*")
+          .select(LAB_LIGHT_COLS)
           .in("assessment_id", assessmentIds)
           .eq("student_id", profile.id),
       ]);
-      myAttempts = (attemptsData as QuizAttempt[]) || [];
-      mySubmissions = (submissionsData as AssignmentSubmission[]) || [];
+      myAttempts = (attemptsData as unknown as QuizAttempt[]) || [];
+      mySubmissions = (submissionsData as unknown as AssignmentSubmission[]) || [];
       myExtraAttempts = (extraData as QuizExtraAttempt[]) || [];
-      myLabSubmissions = (labData as NetworkLabSubmission[]) || [];
+      myLabSubmissions = (labData as unknown as NetworkLabSubmission[]) || [];
     } else if (canManage) {
       const [{ data: allAttempts }, { data: allSubmissions }, { data: allLabs }] =
         await Promise.all([
           supabase
             .from("quiz_attempts")
-            .select("*")
+            .select(ATTEMPT_LIGHT_COLS)
             .in("assessment_id", assessmentIds)
             .eq("is_test_attempt", false)
             .eq("status", "submitted")
             .order("submitted_at", { ascending: false }),
           supabase
             .from("assignment_submissions")
-            .select("*")
+            .select(SUB_LIGHT_COLS)
             .in("assessment_id", assessmentIds),
           supabase
             .from("network_lab_submissions")
-            .select("*")
+            .select(LAB_LIGHT_COLS)
             .in("assessment_id", assessmentIds),
         ]);
-      courseAttempts = (allAttempts as QuizAttempt[]) || [];
-      courseSubmissions = (allSubmissions as AssignmentSubmission[]) || [];
-      courseLabSubmissions = (allLabs as NetworkLabSubmission[]) || [];
+      courseAttempts = (allAttempts as unknown as QuizAttempt[]) || [];
+      courseSubmissions = (allSubmissions as unknown as AssignmentSubmission[]) || [];
+      courseLabSubmissions = (allLabs as unknown as NetworkLabSubmission[]) || [];
     }
   }
 

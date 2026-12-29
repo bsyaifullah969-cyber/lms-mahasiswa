@@ -18,31 +18,42 @@ export default async function DashboardPage() {
   const isSuperAdmin = profile.role === "super_admin";
   const isDosen = profile.role === "dosen";
 
-  // Ambil daftar matakuliah sesuai role (RLS sudah memfilter otomatis!)
-  const { data: courses } = await supabase
-    .from("courses")
-    .select("id, code, name, semester, dosen:profiles!courses_dosen_id_fkey(full_name)")
-    .order("created_at", { ascending: false })
-    .limit(6);
+  // Jalankan seluruh query dashboard secara paralel (menghilangkan waterfall!)
+  const [coursesRes, assessmentsRes, totalUsersRes, totalDosenRes, totalMhsRes] =
+    await Promise.all([
+      supabase
+        .from("courses")
+        .select("id, code, name, semester, dosen:profiles!courses_dosen_id_fkey(full_name)")
+        .order("created_at", { ascending: false })
+        .limit(6),
+      supabase
+        .from("assessments")
+        .select("id, title, type, due_date, course_id, course:courses(name, code)")
+        .gte("due_date", new Date().toISOString())
+        .order("due_date", { ascending: true })
+        .limit(5),
+      isSuperAdmin
+        ? supabase.from("profiles").select("id", { count: "exact", head: true })
+        : Promise.resolve({ count: 0 }),
+      isSuperAdmin
+        ? supabase
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .eq("role", "dosen")
+        : Promise.resolve({ count: 0 }),
+      isSuperAdmin
+        ? supabase
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .eq("role", "mahasiswa")
+        : Promise.resolve({ count: 0 }),
+    ]);
 
-  // Ambil asesmen terdekat
-  const { data: assessments } = await supabase
-    .from("assessments")
-    .select("id, title, type, due_date, course_id, course:courses(name, code)")
-    .gte("due_date", new Date().toISOString())
-    .order("due_date", { ascending: true })
-    .limit(5);
-
-  let totalUsers = 0;
-  let totalDosen = 0;
-  let totalMahasiswa = 0;
-
-  if (isSuperAdmin) {
-    const { data: profiles } = await supabase.from("profiles").select("role");
-    totalUsers = profiles?.length || 0;
-    totalDosen = profiles?.filter((p) => p.role === "dosen").length || 0;
-    totalMahasiswa = profiles?.filter((p) => p.role === "mahasiswa").length || 0;
-  }
+  const courses = coursesRes.data;
+  const assessments = assessmentsRes.data;
+  const totalUsers = totalUsersRes.count || 0;
+  const totalDosen = totalDosenRes.count || 0;
+  const totalMahasiswa = totalMhsRes.count || 0;
 
   return (
     <div className="space-y-6">

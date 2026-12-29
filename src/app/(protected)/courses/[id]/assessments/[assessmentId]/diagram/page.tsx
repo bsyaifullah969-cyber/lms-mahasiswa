@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { requireProfile } from "@/lib/auth";
+import { requireProfileWithFace } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import DiagramLabClient from "@/components/DiagramLabClient";
 import type { Assessment, NetworkLabSubmission } from "@/types/database";
@@ -13,7 +13,7 @@ export default async function DiagramLabPage({
 }) {
   const { id: courseId, assessmentId } = await params;
   const { preview, reviewStudentId } = await searchParams;
-  const profile = await requireProfile();
+  const profile = await requireProfileWithFace();
   const supabase = await createClient();
 
   const { data: course } = await supabase

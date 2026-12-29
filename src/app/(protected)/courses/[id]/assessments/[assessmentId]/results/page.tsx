@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { requireProfile } from "@/lib/auth";
+import { PROFILE_PUBLIC_COLUMNS, requireProfile } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import AssessmentResultsClient from "@/components/AssessmentResultsClient";
 import type {
@@ -51,7 +51,7 @@ export default async function AssessmentResultsPage({
       await Promise.all([
         supabase
           .from("quiz_attempts")
-          .select("*, student:profiles!quiz_attempts_student_id_fkey(*)")
+          .select(`*, student:profiles!quiz_attempts_student_id_fkey(${PROFILE_PUBLIC_COLUMNS})`)
           .eq("assessment_id", assessmentId)
           .order("started_at", { ascending: false }),
         supabase
@@ -99,7 +99,7 @@ export default async function AssessmentResultsPage({
   } else if (assessment.type === "network_lab" || assessment.type === "diagram_lab") {
     const { data: labSubmissions } = await supabase
       .from("network_lab_submissions")
-      .select("*, student:profiles!network_lab_submissions_student_id_fkey(*)")
+      .select(`*, student:profiles!network_lab_submissions_student_id_fkey(${PROFILE_PUBLIC_COLUMNS})`)
       .eq("assessment_id", assessmentId)
       .order("last_saved_at", { ascending: false });
 
@@ -122,19 +122,21 @@ export default async function AssessmentResultsPage({
       await Promise.all([
         supabase
           .from("assignment_submissions")
-          .select("*, student:profiles!assignment_submissions_student_id_fkey(*)")
+          .select(
+            `id, assessment_id, student_id, group_id, file_url, file_name, drive_file_id, notes, submitted_at, grade, feedback, student:profiles!assignment_submissions_student_id_fkey(${PROFILE_PUBLIC_COLUMNS})`
+          )
           .eq("assessment_id", assessmentId)
           .order("submitted_at", { ascending: false }),
         supabase
           .from("assessment_groups")
           .select(
-            "*, leader:profiles!assessment_groups_leader_id_fkey(*), members:assessment_group_members(*, student:profiles!assessment_group_members_student_id_fkey(*))"
+            `*, leader:profiles!assessment_groups_leader_id_fkey(${PROFILE_PUBLIC_COLUMNS}), members:assessment_group_members(*, student:profiles!assessment_group_members_student_id_fkey(${PROFILE_PUBLIC_COLUMNS}))`
           )
           .eq("assessment_id", assessmentId)
           .order("created_at", { ascending: true }),
         supabase
           .from("enrollments")
-          .select("student:profiles!enrollments_student_id_fkey(*)")
+          .select(`student:profiles!enrollments_student_id_fkey(${PROFILE_PUBLIC_COLUMNS})`)
           .eq("course_id", courseId),
       ]);
 
@@ -154,7 +156,7 @@ export default async function AssessmentResultsPage({
         initialExtraAttempts={[]}
         questions={[]}
         initialAnswers={[]}
-        initialSubmissions={(submissions as AssignmentSubmission[]) || []}
+        initialSubmissions={(submissions as unknown as AssignmentSubmission[]) || []}
         initialLabSubmissions={[]}
         initialGroups={(groupRows as unknown as AssessmentGroup[]) || []}
         enrolledStudents={enrolledStudents}

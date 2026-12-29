@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { requireProfile } from "@/lib/auth";
+import { requireProfileWithFace } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import QuizTakerClient from "@/components/QuizTakerClient";
 import type { Assessment, Question, QuizAttempt } from "@/types/database";
@@ -13,7 +13,7 @@ export default async function TakeQuizPage({
 }) {
   const { id: courseId, assessmentId } = await params;
   const { preview } = await searchParams;
-  const profile = await requireProfile();
+  const profile = await requireProfileWithFace();
   const supabase = await createClient();
 
   const { data: assessment } = await supabase

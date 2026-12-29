@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
 import { detectAiEssay, recommendEssayGrade } from "@/lib/aiDetector";
 import DiagramEditorCanvas, { parseDiagramJson } from "@/components/DiagramEditorCanvas";
@@ -135,7 +134,8 @@ export default function AssessmentResultsClient({
     router.refresh();
   }
 
-  function handleDownloadGroupTemplate() {
+  async function handleDownloadGroupTemplate() {
+    const XLSX = await import("xlsx");
     const sample = [
       { NIM: "2301001", Nama: "Budi Santoso", Kelompok: "Kelompok 1" },
       { NIM: "2301002", Nama: "Siti Aminah", Kelompok: "Kelompok 1" },
@@ -155,7 +155,8 @@ export default function AssessmentResultsClient({
     setGroupImportMsg(null);
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
+      const XLSX = await import("xlsx");
       const data = evt.target?.result;
       const wb = XLSX.read(data, { type: "array" });
       const sheet = wb.Sheets[wb.SheetNames[0]];

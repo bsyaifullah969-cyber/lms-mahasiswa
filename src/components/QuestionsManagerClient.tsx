@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import * as XLSX from "xlsx";
 import { createClient } from "@/lib/supabase/client";
 import type { Assessment, Question, QuestionType } from "@/types/database";
 import {
@@ -241,7 +240,8 @@ export default function QuestionsManagerClient({
   }
 
   // --- TEMPLATE, IMPORT & EXPORT EXCEL SOAL PILIHAN GANDA ---
-  function handleDownloadQuestionTemplate() {
+  async function handleDownloadQuestionTemplate() {
+    const XLSX = await import("xlsx");
     const sample = [
       {
         "No Soal": 1,
@@ -280,11 +280,12 @@ export default function QuestionsManagerClient({
     XLSX.writeFile(wb, `template_soal_pg.xlsx`);
   }
 
-  function handleExportQuestionsExcel() {
+  async function handleExportQuestionsExcel() {
     if (mcqQuestions.length === 0) {
       alert("Belum ada soal Pilihan Ganda untuk diekspor.");
       return;
     }
+    const XLSX = await import("xlsx");
 
     const rows = mcqQuestions.map((q, idx) => {
       const getOpt = (key: string) =>
@@ -324,7 +325,8 @@ export default function QuestionsManagerClient({
     setImportMsg(null);
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
+      const XLSX = await import("xlsx");
       const data = evt.target?.result;
       const wb = XLSX.read(data, { type: "array" });
       const sheet = wb.Sheets[wb.SheetNames[0]];
