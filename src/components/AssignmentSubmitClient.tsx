@@ -230,6 +230,12 @@ export default function AssignmentSubmitClient({
               {assessment.description}
             </p>
           )}
+          {assessment.grading_rubric && (
+            <div className="mt-3 p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 space-y-1">
+              <p className="font-bold text-amber-900">Rubrik Penilaian Dosen:</p>
+              <p className="whitespace-pre-wrap leading-relaxed">{assessment.grading_rubric}</p>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-4 mt-3 text-xs">
             <p
               className={`font-medium inline-flex items-center gap-1.5 ${

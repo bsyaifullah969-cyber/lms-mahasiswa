@@ -112,6 +112,29 @@ export default function AssessmentResultsClient({
   const [groupImportLoading, setGroupImportLoading] = useState(false);
   const [groupImportMsg, setGroupImportMsg] = useState<string | null>(null);
 
+  // State Rubrik Penilaian (khusus assessment penugasan — bisa ditambah & diedit Dosen)
+  const [rubricText, setRubricText] = useState<string>(assessment.grading_rubric || "");
+  const [savingRubric, setSavingRubric] = useState<boolean>(false);
+  const [rubricSavedMsg, setRubricSavedMsg] = useState<string | null>(null);
+
+  async function handleSaveRubric() {
+    setSavingRubric(true);
+    setRubricSavedMsg(null);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("assessments")
+      .update({ grading_rubric: rubricText.trim() || null })
+      .eq("id", assessment.id);
+    setSavingRubric(false);
+    if (error) {
+      alert("Gagal menyimpan rubrik penilaian: " + error.message);
+      return;
+    }
+    setRubricSavedMsg("Rubrik penilaian berhasil disimpan!");
+    setTimeout(() => setRubricSavedMsg(null), 3000);
+    router.refresh();
+  }
+
   // State Acuan Penugasan Drive untuk Koreksi Essay Gemini AI (pada Quiz)
   const [refAssessmentId, setRefAssessmentId] = useState<string>(
     assessment.reference_assessment_id || ""
@@ -1856,8 +1879,50 @@ export default function AssessmentResultsClient({
           )}
         </div>
       ) : (
-        /* MODE ASSIGNMENT: KELOLA KELOMPOK (JIKA KELOMPOK) + DAFTAR PENGUMPULAN FILE GOOGLE DRIVE */
+        /* MODE ASSIGNMENT: RUBRIK PENILAIAN + KELOLA KELOMPOK (JIKA KELOMPOK) + DAFTAR PENGUMPULAN FILE GOOGLE DRIVE */
         <div className="space-y-4">
+          {/* PANEL RUBRIK PENILAIAN PENUGASAN (TAMBAH & EDIT OLEH DOSEN) */}
+          <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Rubrik Penilaian Penugasan
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tambahkan atau edit kriteria penilaian. Rubrik ini ditampilkan ke mahasiswa dan
+                  otomatis menjadi acuan utama penilaian <strong>Gemini AI</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingRubric}
+                onClick={handleSaveRubric}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {savingRubric ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                Simpan Rubrik
+              </button>
+            </div>
+            <textarea
+              rows={4}
+              value={rubricText}
+              onChange={(e) => setRubricText(e.target.value)}
+              placeholder={
+                "Contoh:\n1. Kelengkapan isi & kesesuaian topik (40%)\n2. Analisis & ketepatan hasil (35%)\n3. Kerapian format & referensi (25%)"
+              }
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs sm:text-sm focus:ring-2 focus:ring-amber-400"
+            />
+            {rubricSavedMsg && (
+              <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" /> {rubricSavedMsg}
+              </p>
+            )}
+          </div>
+
           {assessment.submission_mode === "group" && (
             <div className="bg-white rounded-2xl border border-purple-200 p-5 shadow-xs space-y-4">
               <div>

@@ -96,6 +96,7 @@ export interface Assessment {
   require_remote_check?: boolean;
   submission_mode?: "individual" | "group";
   reference_assessment_id?: string | null;
+  grading_rubric?: string | null;
   lab_instructions?: string | null;
   initial_topology?: NetworkTopology | null;
   created_by: string | null;

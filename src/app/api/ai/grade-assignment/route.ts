@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
 
     const { data: sub } = await admin
       .from("assignment_submissions")
-      .select("*, assessment:assessments(id, title, description, submission_mode)")
+      .select("*, assessment:assessments(id, title, description, submission_mode, grading_rubric)")
       .eq("id", submissionId)
       .single();
 
@@ -78,6 +78,7 @@ export async function POST(req: NextRequest) {
       title: string;
       description: string | null;
       submission_mode?: string;
+      grading_rubric?: string | null;
     } | null;
 
     let docText = String(sub.extracted_text || "").trim();
@@ -143,7 +144,10 @@ export async function POST(req: NextRequest) {
     const promptText = [
       "Anda adalah asisten dosen universitas yang menilai file tugas mahasiswa secara objektif, teliti, dan konstruktif dalam Bahasa Indonesia.",
       `JUDUL PENUGASAN: ${asmt?.title || "Penugasan"}`,
-      asmt?.description ? `INSTRUKSI / RUBRIK DOSEN:\n${asmt.description}` : "",
+      asmt?.description ? `INSTRUKSI DOSEN:\n${asmt.description}` : "",
+      asmt?.grading_rubric
+        ? `RUBRIK PENILAIAN DOSEN (ACUAN UTAMA PEMBERIAN SKOR):\n${asmt.grading_rubric}`
+        : "",
       `NAMA FILE MAHASISWA: ${sub.file_name}`,
       sub.notes ? `CATATAN MAHASISWA: ${sub.notes}` : "",
       docText

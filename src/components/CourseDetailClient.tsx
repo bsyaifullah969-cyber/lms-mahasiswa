@@ -135,6 +135,7 @@ export default function CourseDetailClient({
   const [asRequireRemoteCheck, setAsRequireRemoteCheck] = useState(true);
   const [asSubmissionMode, setAsSubmissionMode] = useState<"individual" | "group">("individual");
   const [asReferenceAssessmentId, setAsReferenceAssessmentId] = useState<string>("");
+  const [asGradingRubric, setAsGradingRubric] = useState<string>("");
   const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
@@ -150,6 +151,7 @@ export default function CourseDetailClient({
   const [editTimeRequireCamera, setEditTimeRequireCamera] = useState(true);
   const [editTimeRequireRemote, setEditTimeRequireRemote] = useState(true);
   const [editRefAssessmentId, setEditRefAssessmentId] = useState<string>("");
+  const [editGradingRubric, setEditGradingRubric] = useState<string>("");
   const [editTimeMcSecs, setEditTimeMcSecs] = useState("60");
   const [editTimeEssaySecs, setEditTimeEssaySecs] = useState("180");
   const [savingTime, setSavingTime] = useState(false);
@@ -298,6 +300,7 @@ export default function CourseDetailClient({
         submission_mode: asType === "assignment" ? asSubmissionMode : "individual",
         reference_assessment_id:
           asType === "quiz" && asReferenceAssessmentId ? asReferenceAssessmentId : null,
+        grading_rubric: asType === "assignment" ? asGradingRubric.trim() || null : null,
         lab_instructions:
           asType === "network_lab" || asType === "diagram_lab"
             ? asLabInstructions.trim() || null
@@ -322,6 +325,7 @@ export default function CourseDetailClient({
     setAsLabInstructions("");
     setAsSubmissionMode("individual");
     setAsReferenceAssessmentId("");
+    setAsGradingRubric("");
     router.refresh();
   }
 
@@ -415,6 +419,7 @@ export default function CourseDetailClient({
     setEditTimeRequireCamera(a.require_camera !== false);
     setEditTimeRequireRemote(a.require_remote_check !== false);
     setEditRefAssessmentId(a.reference_assessment_id || "");
+    setEditGradingRubric(a.grading_rubric || "");
     setEditTimeDuration(String(a.duration_minutes || 60));
     setEditTimeMcSecs(String(a.mc_seconds ?? 60));
     setEditTimeEssaySecs(String(a.essay_seconds ?? 180));
@@ -428,14 +433,18 @@ export default function CourseDetailClient({
 
     const updatePayload: Record<string, unknown> = {
       due_date: new Date(editTimeDueDate).toISOString(),
-      duration_minutes:
+    };
+    if (editingTimeAsmt.type === "assignment") {
+      updatePayload.grading_rubric = editGradingRubric.trim() || null;
+    } else {
+      updatePayload.duration_minutes =
         (editingTimeAsmt.type === "network_lab" || editingTimeAsmt.type === "diagram_lab") &&
         editTimeUnlimited
           ? null
-          : Math.max(5, Number(editTimeDuration) || 60),
-      require_camera: editTimeRequireCamera,
-      require_remote_check: editTimeRequireRemote,
-    };
+          : Math.max(5, Number(editTimeDuration) || 60);
+      updatePayload.require_camera = editTimeRequireCamera;
+      updatePayload.require_remote_check = editTimeRequireRemote;
+    }
     if (editingTimeAsmt.type === "quiz") {
       updatePayload.mc_seconds = Math.max(10, Number(editTimeMcSecs) || 60);
       updatePayload.essay_seconds = Math.max(15, Number(editTimeEssaySecs) || 180);
@@ -1237,25 +1246,41 @@ export default function CourseDetailClient({
                   </>
                 )}
                 {asType === "assignment" && (
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Mode Pengumpulan Penugasan (Upload Google Drive)
-                    </label>
-                    <select
-                      value={asSubmissionMode}
-                      onChange={(e) =>
-                        setAsSubmissionMode(e.target.value as "individual" | "group")
-                      }
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-                    >
-                      <option value="individual">
-                        Individu — Setiap mahasiswa mengumpulkan file masing-masing
-                      </option>
-                      <option value="group">
-                        Kelompok — Semua anggota bisa upload; jika salah satu sudah upload, anggota lain tidak perlu upload lagi
-                      </option>
-                    </select>
-                  </div>
+                  <>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Mode Pengumpulan Penugasan (Upload Google Drive)
+                      </label>
+                      <select
+                        value={asSubmissionMode}
+                        onChange={(e) =>
+                          setAsSubmissionMode(e.target.value as "individual" | "group")
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                      >
+                        <option value="individual">
+                          Individu — Setiap mahasiswa mengumpulkan file masing-masing
+                        </option>
+                        <option value="group">
+                          Kelompok — Semua anggota bisa upload; jika salah satu sudah upload, anggota lain tidak perlu upload lagi
+                        </option>
+                      </select>
+                    </div>
+                    <div className="md:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Rubrik Penilaian (Opsional — menjadi acuan Mahasiswa, Dosen &amp; Gemini AI)
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={asGradingRubric}
+                        onChange={(e) => setAsGradingRubric(e.target.value)}
+                        placeholder={
+                          "Contoh:\n1. Kelengkapan isi & kesesuaian topik (40%)\n2. Analisis, pembahasan & ketepatan hasil (35%)\n3. Kerapian format, struktur & referensi (25%)"
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                      />
+                    </div>
+                  </>
                 )}
                 {(asType === "network_lab" || asType === "diagram_lab") && (
                   <>
@@ -1572,15 +1597,26 @@ export default function CourseDetailClient({
                             </Link>
                           </>
                         ) : (
-                          <Link
-                            href={`/courses/${course.id}/assessments/${a.id}/results`}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold"
-                          >
-                            <History className="w-3.5 h-3.5" />
-                            {a.submission_mode === "group"
-                              ? "Kelola Kelompok & Pengumpulan"
-                              : "Lihat Pengumpulan"}
-                          </Link>
+                          <>
+                            <Link
+                              href={`/courses/${course.id}/assessments/${a.id}/results`}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                              {a.submission_mode === "group"
+                                ? "Kelola Kelompok & Pengumpulan"
+                                : "Lihat Pengumpulan"}
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => openEditTimeModal(a)}
+                              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold cursor-pointer"
+                              title="Tambah / edit rubrik penilaian & batas waktu"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              Edit Rubrik
+                            </button>
+                          </>
                         )}
                         {(a.type === "quiz" ||
                           a.type === "network_lab" ||
@@ -2370,65 +2406,84 @@ export default function CourseDetailClient({
                 />
               </div>
 
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-slate-700">
-                  Durasi Pengerjaan (Menit)
-                </label>
-                <input
-                  type="number"
-                  required={!(editingTimeAsmt.type === "network_lab" && editTimeUnlimited)}
-                  disabled={editingTimeAsmt.type === "network_lab" && editTimeUnlimited}
-                  min={5}
-                  max={300}
-                  value={editTimeDuration}
-                  onChange={(e) => setEditTimeDuration(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-400"
-                />
-                {(editingTimeAsmt.type === "network_lab" ||
-                  editingTimeAsmt.type === "diagram_lab") && (
-                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={editTimeUnlimited}
-                      onChange={(e) => setEditTimeUnlimited(e.target.checked)}
-                      className="accent-indigo-600 rounded"
-                    />
-                    Nonaktifkan waktu pengerjaan (Tanpa batas waktu)
+              {editingTimeAsmt.type === "assignment" ? (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Rubrik Penilaian (Acuan Mahasiswa, Dosen &amp; Gemini AI)
                   </label>
-                )}
-              </div>
+                  <textarea
+                    rows={5}
+                    value={editGradingRubric}
+                    onChange={(e) => setEditGradingRubric(e.target.value)}
+                    placeholder={
+                      "Contoh:\n1. Kelengkapan isi & kesesuaian topik (40%)\n2. Analisis & ketepatan hasil (35%)\n3. Kerapian format & referensi (25%)"
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Durasi Pengerjaan (Menit)
+                    </label>
+                    <input
+                      type="number"
+                      required={!(editingTimeAsmt.type === "network_lab" && editTimeUnlimited)}
+                      disabled={editingTimeAsmt.type === "network_lab" && editTimeUnlimited}
+                      min={5}
+                      max={300}
+                      value={editTimeDuration}
+                      onChange={(e) => setEditTimeDuration(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm disabled:bg-slate-100 disabled:text-slate-400"
+                    />
+                    {(editingTimeAsmt.type === "network_lab" ||
+                      editingTimeAsmt.type === "diagram_lab") && (
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={editTimeUnlimited}
+                          onChange={(e) => setEditTimeUnlimited(e.target.checked)}
+                          className="accent-indigo-600 rounded"
+                        />
+                        Nonaktifkan waktu pengerjaan (Tanpa batas waktu)
+                      </label>
+                    )}
+                  </div>
 
-              <div className="space-y-1.5 pt-1">
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={editTimeRequireCamera}
-                    onChange={(e) => setEditTimeRequireCamera(e.target.checked)}
-                    className="accent-indigo-600 rounded"
-                  />
-                  Wajib ON Kamera &amp; Deteksi AI (Menunduk / Memotret Layar)
-                </label>
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={editTimeRequireRemote}
-                    onChange={(e) => setEditTimeRequireRemote(e.target.checked)}
-                    className="accent-indigo-600 rounded"
-                  />
-                  Aktifkan Tombol Geser CDP &amp; Cek Remote Browser
-                </label>
-                {editingTimeAsmt.type === "quiz" && (
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={editTimeShuffle}
-                      onChange={(e) => setEditTimeShuffle(e.target.checked)}
-                      className="accent-indigo-600 rounded"
-                    />
-                    Acak urutan soal untuk mahasiswa
-                  </label>
-                )}
-              </div>
+                  <div className="space-y-1.5 pt-1">
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editTimeRequireCamera}
+                        onChange={(e) => setEditTimeRequireCamera(e.target.checked)}
+                        className="accent-indigo-600 rounded"
+                      />
+                      Wajib ON Kamera &amp; Deteksi AI (Menunduk / Memotret Layar)
+                    </label>
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={editTimeRequireRemote}
+                        onChange={(e) => setEditTimeRequireRemote(e.target.checked)}
+                        className="accent-indigo-600 rounded"
+                      />
+                      Aktifkan Tombol Geser CDP &amp; Cek Remote Browser
+                    </label>
+                    {editingTimeAsmt.type === "quiz" && (
+                      <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={editTimeShuffle}
+                          onChange={(e) => setEditTimeShuffle(e.target.checked)}
+                          className="accent-indigo-600 rounded"
+                        />
+                        Acak urutan soal untuk mahasiswa
+                      </label>
+                    )}
+                  </div>
+                </>
+              )}
 
               {editingTimeAsmt.type === "quiz" && (
                 <div>
