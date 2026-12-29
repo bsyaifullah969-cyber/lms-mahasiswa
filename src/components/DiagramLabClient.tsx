@@ -2,10 +2,16 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { createClient } from "@/lib/supabase/client";
 import DiagramEditorCanvas, { EMPTY_DIAGRAM } from "@/components/DiagramEditorCanvas";
-import CameraProctorWidget, { type ProctorEvent } from "@/components/CameraProctorWidget";
+import type { ProctorEvent } from "@/components/CameraProctorWidget";
 import RemoteCheckBanner from "@/components/RemoteCheckBanner";
+
+const CameraProctorWidget = dynamic(
+  () => import("@/components/CameraProctorWidget"),
+  { ssr: false }
+);
 import {
   ensureCameraStream,
   sendProctorEvidenceToBackend,
