@@ -40,7 +40,11 @@ function doPost(e) {
     );
 
     var file = courseFolder.createFile(blob);
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {
+      // Tetap lanjutkan jika kebijakan Drive membatasi sharing publik
+    }
 
     return jsonOut({
       ok: true,

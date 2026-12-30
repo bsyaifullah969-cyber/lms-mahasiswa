@@ -175,6 +175,8 @@ export async function POST(req: NextRequest) {
 
     const modelsToTry = ["gemini-flash-lite-latest", "gemini-flash-latest"];
     let res: Response | null = null;
+    let lastErrDetail = "";
+
     for (const modelName of modelsToTry) {
       try {
         const attemptRes = await fetch(
@@ -184,12 +186,12 @@ export async function POST(req: NextRequest) {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(7000),
+            signal: AbortSignal.timeout(inlineFile ? 25000 : 15000),
             body: JSON.stringify({
               contents: [{ role: "user", parts: userParts }],
               generationConfig: {
                 temperature: 0.2,
-                maxOutputTokens: 350,
+                maxOutputTokens: 500,
                 responseMimeType: "application/json",
               },
             }),
@@ -199,15 +201,22 @@ export async function POST(req: NextRequest) {
           res = attemptRes;
           break;
         }
-      } catch {
-        // coba model fallback berikutnya
+        const errBody = await attemptRes.text().catch(() => "");
+        lastErrDetail = `${modelName} HTTP ${attemptRes.status}: ${errBody.slice(0, 160)}`;
+      } catch (e) {
+        lastErrDetail = `${modelName}: ${e instanceof Error ? e.message : "timeout"}`;
       }
     }
 
     if (!res || !res.ok) {
+      const isQuota = lastErrDetail.includes("429") || lastErrDetail.toLowerCase().includes("quota");
       return NextResponse.json(
-        { error: "Gemini AI sedang sibuk / timeout. Silakan coba klik ulang beberapa saat lagi." },
-        { status: 504 }
+        {
+          error: isQuota
+            ? "Kuota request Gemini AI sementara penuh (HTTP 429). Tunggu 30–60 detik lalu klik ulang."
+            : `Gemini AI gagal merespons (${lastErrDetail || "timeout"}). Silakan coba klik ulang beberapa saat lagi.`,
+        },
+        { status: isQuota ? 429 : 504 }
       );
     }
 
