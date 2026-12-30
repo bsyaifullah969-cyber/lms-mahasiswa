@@ -115,7 +115,7 @@ export default function AssessmentResultsClient({
   // State Rubrik Penilaian & Batas File (khusus assessment penugasan — bisa ditambah & diedit Dosen)
   const [rubricText, setRubricText] = useState<string>(assessment.grading_rubric || "");
   const [maxFileMbInput, setMaxFileMbInput] = useState<string>(
-    String(assessment.max_file_size_mb ?? 4)
+    String(assessment.max_file_size_mb ?? 15)
   );
   const [savingRubric, setSavingRubric] = useState<boolean>(false);
   const [rubricSavedMsg, setRubricSavedMsg] = useState<string | null>(null);
@@ -123,7 +123,7 @@ export default function AssessmentResultsClient({
   async function handleSaveRubric() {
     setSavingRubric(true);
     setRubricSavedMsg(null);
-    const clampedMaxMb = Math.min(4, Math.max(0.5, Number(maxFileMbInput) || 4));
+    const clampedMaxMb = Math.min(15, Math.max(0.5, Number(maxFileMbInput) || 15));
     const supabase = createClient();
     const { error } = await supabase
       .from("assessments")
@@ -1909,7 +1909,7 @@ export default function AssessmentResultsClient({
                   <input
                     type="number"
                     min={0.5}
-                    max={4}
+                    max={15}
                     step={0.5}
                     value={maxFileMbInput}
                     onChange={(e) => setMaxFileMbInput(e.target.value)}

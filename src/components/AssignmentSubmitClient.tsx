@@ -59,7 +59,7 @@ export default function AssignmentSubmitClient({
 
   const isPastDue = new Date(assessment.due_date) < new Date();
   const isGroupMode = assessment.submission_mode === "group";
-  const maxFileMb = Math.min(4, Math.max(0.5, Number(assessment.max_file_size_mb) || 4));
+  const maxFileMb = Math.min(15, Math.max(0.5, Number(assessment.max_file_size_mb) || 15));
 
   const myGroup = isGroupMode
     ? groups.find(
@@ -164,6 +164,100 @@ export default function AssignmentSubmitClient({
 
     setLoading(true);
     try {
+      const directThresholdBytes = 3.5 * 1024 * 1024;
+
+      if (file.size > directThresholdBytes) {
+        // File > 3.5 MB (hingga 15 MB): upload langsung dari browser ke Google Drive (melewati batas 4.5 MB Vercel)
+        const prepRes = await fetch("/api/assignments/prepare-drive-upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assessmentId: assessment.id,
+            courseId,
+            groupId: myGroup?.id || null,
+            fileName: file.name,
+            fileSize: file.size,
+          }),
+        });
+        const prepData = await prepRes.json();
+        if (!prepRes.ok || !prepData.uploadUrl) {
+          setErrorMsg(prepData.error || "Gagal menyiapkan upload Google Drive.");
+          setLoading(false);
+          return;
+        }
+
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const resStr = String(reader.result || "");
+            const commaIdx = resStr.indexOf(",");
+            resolve(commaIdx >= 0 ? resStr.slice(commaIdx + 1) : resStr);
+          };
+          reader.onerror = () => reject(new Error("Gagal membaca file dari perangkat."));
+          reader.readAsDataURL(file);
+        });
+
+        const safeMimeType =
+          !file.type || file.type.startsWith("application/vnd.google-apps.")
+            ? "application/octet-stream"
+            : file.type;
+
+        const driveRes = await fetch(prepData.uploadUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            secret: prepData.secret || "",
+            rootFolderId: prepData.rootFolderId || "",
+            folderName: prepData.folderName,
+            fileName: prepData.driveFileName,
+            mimeType: safeMimeType,
+            base64,
+          }),
+        });
+
+        const driveRaw = await driveRes.text();
+        let driveJson: { ok?: boolean; error?: string; fileId?: string; webViewLink?: string } = {};
+        try {
+          driveJson = JSON.parse(driveRaw);
+        } catch {
+          setErrorMsg(`Respons Google Drive tidak valid (HTTP ${driveRes.status}).`);
+          setLoading(false);
+          return;
+        }
+        if (!driveJson.ok || !driveJson.fileId) {
+          setErrorMsg(driveJson.error || "Gagal mengupload file besar ke Google Drive.");
+          setLoading(false);
+          return;
+        }
+
+        const recRes = await fetch("/api/assignments/record-drive-submission", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assessmentId: assessment.id,
+            groupId: prepData.resolvedGroupId || null,
+            fileUrl:
+              driveJson.webViewLink || `https://drive.google.com/file/d/${driveJson.fileId}/view`,
+            fileName: file.name,
+            driveFileId: driveJson.fileId,
+            notes: notes.trim(),
+          }),
+        });
+        const recData = await recRes.json();
+        if (!recRes.ok) {
+          setErrorMsg(recData.error || "File masuk Drive, namun gagal menyimpan catatan ke LMS.");
+          setLoading(false);
+          return;
+        }
+        if (recData.submission) {
+          setSubmission(recData.submission);
+        }
+        setFile(null);
+        router.refresh();
+        return;
+      }
+
+      // File <= 3.5 MB: upload via API server (sekaligus ekstrak teks otomatis untuk Gemini AI)
       const fd = new FormData();
       fd.append("file", file);
       fd.append("assessmentId", assessment.id);
@@ -184,7 +278,7 @@ export default function AssignmentSubmitClient({
       } catch {
         if (res.status === 413 || rawText.includes("Request Entity Too Large")) {
           setErrorMsg(
-            "Ukuran file melebihi batas maksimal server (4 MB). Silakan kompres file PDF/dokumen terlebih dahulu lalu upload ulang."
+            `Ukuran file melebihi batas server (${maxFileMb} MB). Silakan kompres file terlebih dahulu lalu upload ulang.`
           );
         } else {
           setErrorMsg(`Gagal mengupload file (HTTP ${res.status}): ${rawText.slice(0, 140)}`);

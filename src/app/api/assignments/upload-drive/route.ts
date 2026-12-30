@@ -271,8 +271,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Matakuliah tidak ditemukan." }, { status: 404 });
     }
 
-    // Validasi batas maksimal ukuran file yang ditentukan Dosen (maks aman server 4 MB)
-    const maxFileMb = Math.min(4, Math.max(0.5, Number(assessment.max_file_size_mb) || 4));
+    // Validasi batas maksimal ukuran file yang ditentukan Dosen (maks 15 MB)
+    const maxFileMb = Math.min(15, Math.max(0.5, Number(assessment.max_file_size_mb) || 15));
     if (file.size > maxFileMb * 1024 * 1024) {
       const actualMb = (file.size / (1024 * 1024)).toFixed(2);
       return NextResponse.json(
