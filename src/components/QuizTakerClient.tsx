@@ -53,6 +53,7 @@ interface Props {
   questions: Question[];
   isTestMode: boolean;
   existingAttempt: QuizAttempt | null;
+  initialAnswers?: Record<string, string>;
 }
 
 // Fisher-Yates shuffle deterministik berbasis seed agar tiap mahasiswa punya urutan soal berbeda
@@ -80,6 +81,7 @@ export default function QuizTakerClient({
   questions,
   isTestMode,
   existingAttempt,
+  initialAnswers = {},
 }: Props) {
   const mcSeconds = Math.max(10, assessment.mc_seconds ?? 60);
   const essaySeconds = Math.max(15, assessment.essay_seconds ?? 180);
@@ -150,7 +152,9 @@ export default function QuizTakerClient({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [starting, setStarting] = useState<boolean>(false);
 
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, string>>(() => ({
+    ...initialAnswers,
+  }));
   const [tabSwitchCount, setTabSwitchCount] = useState<number>(
     existingAttempt?.tab_switch_count || 0
   );
@@ -189,6 +193,47 @@ export default function QuizTakerClient({
   const awaySecondsRef = useRef<number>(totalAwaySeconds);
   const attemptIdRef = useRef<string | null>(attemptId);
   const answersRef = useRef<Record<string, string>>(answers);
+
+  // Helper sinkron agar answersRef.current SELALU up-to-date seketika (mencegah jawaban simulasi/essay hilang saat submit cepat)
+  const setAnswerValue = useCallback((questionId: string, val: string) => {
+    answersRef.current = { ...answersRef.current, [questionId]: val };
+    setAnswers((prev) => ({ ...prev, [questionId]: val }));
+    if (attemptIdRef.current && typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(
+          `lms_quiz_ans_${attemptIdRef.current}`,
+          JSON.stringify(answersRef.current)
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }, []);
+
+  // Pulihkan cadangan localStorage saat resume attempt (jika ada perubahan terbaru yang belum sempat tersimpan ke server)
+  useEffect(() => {
+    if (!existingAttempt?.id || typeof window === "undefined") return;
+    try {
+      const cachedRaw = window.localStorage.getItem(`lms_quiz_ans_${existingAttempt.id}`);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as Record<string, string>;
+        if (cached && typeof cached === "object") {
+          const merged = { ...cached, ...initialAnswers };
+          // Pilih versi yang lebih panjang/berisi untuk simulasi (cisco_sim / diagram_sim)
+          Object.keys(cached).forEach((k) => {
+            if ((cached[k] || "").length > (merged[k] || "").length) {
+              merged[k] = cached[k];
+            }
+          });
+          answersRef.current = merged;
+          setAnswers(merged);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existingAttempt?.id]);
 
   useEffect(() => {
     logsRef.current = activityLogs;
@@ -235,7 +280,7 @@ export default function QuizTakerClient({
   );
 
   const recordAiAgentViolation = useCallback(
-    (detail: string) => {
+    (detail: string, shouldLock = false) => {
       if (isTestMode || submitted) return;
       const nextCount = switchCountRef.current + 1;
       const entry: ActivityLogEntry = {
@@ -248,9 +293,11 @@ export default function QuizTakerClient({
       logsRef.current = nextLogs;
       setTabSwitchCount(nextCount);
       setActivityLogs(nextLogs);
-      setAiAgentReason(detail);
-      setAiAgentBlocked(true);
-      setWarningBanner(`⚠️ TERDETEKSI AGENT AI / AUTOMASI: ${detail}`);
+      if (shouldLock) {
+        setAiAgentReason(detail);
+        setAiAgentBlocked(true);
+      }
+      setWarningBanner(`⚠️ TERDETEKSI AKTIVITAS MENCURIGAKAN (AGENT AI): ${detail}`);
       syncLogsToDb(nextCount, awaySecondsRef.current, nextLogs);
 
       captureLmsPageScreenshot().then((screenShot) => {
@@ -759,6 +806,13 @@ export default function QuizTakerClient({
     }
 
     stopAllProctorStreams();
+    if (attemptIdRef.current && typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(`lms_quiz_ans_${attemptIdRef.current}`);
+      } catch {
+        // ignore
+      }
+    }
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
@@ -926,6 +980,18 @@ export default function QuizTakerClient({
     setFullscreenGrace(2500);
     setStarted(true);
   }
+
+  // Auto-save soal aktif setiap 15 detik (mencegah jawaban simulasi Cisco / Draw.io / Essay hilang jika browser ter-refresh)
+  useEffect(() => {
+    if (!started || submitted || !attemptId) return;
+    const interval = setInterval(() => {
+      const currQ = orderedQuestions[currentIndex];
+      if (currQ && (answersRef.current[currQ.id] || "").trim().length > 0) {
+        saveSingleAnswer(currQ);
+      }
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [attemptId, currentIndex, orderedQuestions, saveSingleAnswer, started, submitted]);
 
   // Countdown Timer Total Ujian (ter-pause otomatis saat kamera OFF)
   useEffect(() => {
@@ -1710,12 +1776,7 @@ export default function QuizTakerClient({
                           name={`q_${currentQuestion.id}`}
                           value={opt.key}
                           checked={selected}
-                          onChange={() =>
-                            setAnswers((prev) => ({
-                              ...prev,
-                              [currentQuestion.id]: opt.key,
-                            }))
-                          }
+                          onChange={() => setAnswerValue(currentQuestion.id, opt.key)}
                           className="accent-indigo-600"
                         />
                         <span className="font-bold text-xs w-5">{opt.key}.</span>
@@ -1730,31 +1791,26 @@ export default function QuizTakerClient({
                     key={currentQuestion.id}
                     value={parseDiagramJson(answers[currentQuestion.id])}
                     onChange={(nextDiag) =>
-                      setAnswers((prev) => ({
-                        ...prev,
-                        [currentQuestion.id]: JSON.stringify(nextDiag),
-                      }))
+                      setAnswerValue(currentQuestion.id, JSON.stringify(nextDiag))
                     }
                     heightClass="h-[calc(100vh-16rem)] min-h-[560px]"
                   />
                   <p className="text-[11px] text-slate-500">
-                    * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas Draw.io di atas, lalu klik Simpan &amp; Next.
+                    * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas Draw.io di atas (tersimpan otomatis tiap 15 detik), lalu klik Simpan &amp; Next.
                   </p>
                 </div>
               ) : currentQuestion.type === "cisco_sim" ? (
                 <div className="space-y-2 select-text">
                   <EmbeddedCiscoSim
+                    key={currentQuestion.id}
                     value={parseTopologyJson(answers[currentQuestion.id])}
                     onChange={(nextTopo) =>
-                      setAnswers((prev) => ({
-                        ...prev,
-                        [currentQuestion.id]: JSON.stringify(nextTopo),
-                      }))
+                      setAnswerValue(currentQuestion.id, JSON.stringify(nextTopo))
                     }
                     heightClass="h-[calc(100vh-16rem)] min-h-[560px]"
                   />
                   <p className="text-[11px] text-slate-500">
-                    * Rancang topologi &amp; konfigurasi IP/CLI Cisco di atas, lalu klik Simpan &amp; Next.
+                    * Rancang topologi &amp; konfigurasi IP/CLI Cisco di atas (tersimpan otomatis tiap 15 detik), lalu klik Simpan &amp; Next.
                   </p>
                 </div>
               ) : (
@@ -1766,18 +1822,15 @@ export default function QuizTakerClient({
                       const nextVal = e.target.value;
                       const prevVal = answers[currentQuestion.id] || "";
                       const delta = nextVal.length - prevVal.length;
-                      if (!isTestMode && delta >= 25) {
+                      if (!isTestMode && delta >= 120) {
                         recordAiAgentViolation(
                           `Terdeteksi input teks massal sintetis pada Soal #${
                             currentIndex + 1
-                          } (+${delta} karakter seketika tanpa ketikan manual).`
+                          } (+${delta} karakter masuk seketika tanpa ketikan manual).`,
+                          false
                         );
-                        return;
                       }
-                      setAnswers((prev) => ({
-                        ...prev,
-                        [currentQuestion.id]: nextVal,
-                      }));
+                      setAnswerValue(currentQuestion.id, nextVal);
                     }}
                     onPaste={(e) => {
                       e.preventDefault();

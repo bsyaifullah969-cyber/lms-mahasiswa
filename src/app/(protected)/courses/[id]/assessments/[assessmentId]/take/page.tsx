@@ -70,8 +70,9 @@ export default async function TakeQuizPage({
     .order("order_index", { ascending: true })
     .order("created_at", { ascending: true });
 
-  // Cek apakah ada attempt in_progress (khusus mahasiswa)
+  // Cek apakah ada attempt in_progress (khusus mahasiswa) & muat jawaban yang sudah tersimpan agar tidak hilang saat refresh
   let existingAttempt: QuizAttempt | null = null;
+  let initialAnswersMap: Record<string, string> = {};
   if (!isTestMode) {
     const { data: inProgress } = await supabase
       .from("quiz_attempts")
@@ -82,6 +83,19 @@ export default async function TakeQuizPage({
       .eq("is_test_attempt", false)
       .maybeSingle();
     existingAttempt = inProgress as QuizAttempt | null;
+
+    if (existingAttempt) {
+      const { data: savedAns } = await supabase
+        .from("quiz_answers")
+        .select("question_id, selected_option, essay_answer")
+        .eq("attempt_id", existingAttempt.id);
+      for (const row of savedAns || []) {
+        const val = row.selected_option || row.essay_answer || "";
+        if (val) {
+          initialAnswersMap[row.question_id] = val;
+        }
+      }
+    }
   }
 
   return (
@@ -92,6 +106,7 @@ export default async function TakeQuizPage({
       questions={(questions as Question[]) || []}
       isTestMode={isTestMode}
       existingAttempt={existingAttempt}
+      initialAnswers={initialAnswersMap}
     />
   );
 }

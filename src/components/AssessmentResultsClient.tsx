@@ -1094,6 +1094,38 @@ export default function AssessmentResultsClient({
                     {/* Panel Detail: Approval Penalti, Log Anti-Cheat & Jawaban */}
                     {isExpanded && (
                       <div className="border-t border-slate-200 bg-slate-50/70 p-5 space-y-6">
+                        {/* RINGKASAN ALASAN DETEKSI AGENT AI (MUNCUL JELAS DI ATAS BILA TERDETEKSI) */}
+                        {(() => {
+                          const aiAgentLogs = (at.activity_logs || []).filter(
+                            (l) => l.event === "ai_agent_detected"
+                          );
+                          if (aiAgentLogs.length === 0) return null;
+                          return (
+                            <div className="bg-red-50 rounded-xl border-2 border-red-300 p-4 space-y-2">
+                              <h4 className="text-xs font-bold uppercase tracking-wider text-red-900 flex items-center gap-1.5">
+                                <Bot className="w-4 h-4 text-red-600" />
+                                Alasan Terdeteksi Agent AI ({aiAgentLogs.length} kejadian)
+                              </h4>
+                              <ul className="space-y-1.5 text-xs text-red-900">
+                                {aiAgentLogs.map((log, idx) => (
+                                  <li
+                                    key={idx}
+                                    className="bg-white/90 border border-red-200 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1"
+                                  >
+                                    <span className="font-medium">
+                                      {log.detail ||
+                                        "Aktivitas otomasi / Honeypot / input sintetis terdeteksi."}
+                                    </span>
+                                    <span className="text-[11px] font-mono text-red-600 shrink-0">
+                                      {new Date(log.timestamp).toLocaleTimeString("id-ID")}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          );
+                        })()}
+
                         {/* PANEL PENGURANGAN NILAI & APPROVAL DOSEN */}
                         <div className="bg-white rounded-xl border border-amber-200 p-4 space-y-3">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
