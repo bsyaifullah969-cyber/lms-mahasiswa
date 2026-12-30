@@ -59,6 +59,7 @@ export default function AssignmentSubmitClient({
 
   const isPastDue = new Date(assessment.due_date) < new Date();
   const isGroupMode = assessment.submission_mode === "group";
+  const maxFileMb = Math.min(4, Math.max(0.5, Number(assessment.max_file_size_mb) || 4));
 
   const myGroup = isGroupMode
     ? groups.find(
@@ -144,11 +145,11 @@ export default function AssignmentSubmitClient({
       setErrorMsg("Pilih file tugas yang akan diupload.");
       return;
     }
-    const maxBytes = 4 * 1024 * 1024; // Batas aman Vercel Serverless (4.5 MB)
+    const maxBytes = maxFileMb * 1024 * 1024;
     if (file.size > maxBytes) {
       const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
       setErrorMsg(
-        `Ukuran file terlalu besar (${sizeMb} MB). Maksimal ukuran file yang didukung adalah 4 MB. Silakan kompres file PDF/dokumen Anda terlebih dahulu (misalnya di ilovepdf.com/compress_pdf), lalu upload ulang.`
+        `Ukuran file terlalu besar (${sizeMb} MB). Maksimal ukuran file untuk tugas ini adalah ${maxFileMb} MB. Silakan kompres file PDF/dokumen Anda terlebih dahulu (misalnya di ilovepdf.com/compress_pdf), lalu upload ulang.`
       );
       return;
     }
@@ -466,9 +467,10 @@ export default function AssignmentSubmitClient({
                 className="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
               />
               <p className="text-[11px] text-slate-400 mt-1">
-                Maksimal ukuran file <strong>4 MB</strong> (format <strong>.pdf / .docx / .txt</strong>;
-                jika PDF &gt; 4 MB silakan kompres terlebih dahulu). File langsung tersimpan di
-                Google Drive matakuliah ini dan otomatis dibaca sebagai acuan penilaian Gemini AI.
+                Maksimal ukuran file <strong>{maxFileMb} MB</strong> (format{" "}
+                <strong>.pdf / .docx / .txt</strong>; jika file &gt; {maxFileMb} MB silakan kompres
+                terlebih dahulu). File langsung tersimpan di Google Drive matakuliah ini dan
+                otomatis dibaca sebagai acuan penilaian Gemini AI.
               </p>
             </div>
 

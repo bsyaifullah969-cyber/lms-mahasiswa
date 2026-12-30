@@ -58,7 +58,7 @@ export default async function CourseDetailPage({
     supabase
       .from("assessments")
       .select(
-        "id, course_id, title, description, type, due_date, duration_minutes, mc_seconds, essay_seconds, max_attempts, is_published, shuffle_questions, require_camera, require_remote_check, submission_mode, reference_assessment_id, grading_rubric, lab_instructions, created_by, created_at"
+        "id, course_id, title, description, type, due_date, duration_minutes, mc_seconds, essay_seconds, max_attempts, is_published, shuffle_questions, require_camera, require_remote_check, submission_mode, reference_assessment_id, grading_rubric, max_file_size_mb, lab_instructions, created_by, created_at"
       )
       .eq("course_id", id)
       .order("created_at", { ascending: true }),

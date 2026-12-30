@@ -112,25 +112,33 @@ export default function AssessmentResultsClient({
   const [groupImportLoading, setGroupImportLoading] = useState(false);
   const [groupImportMsg, setGroupImportMsg] = useState<string | null>(null);
 
-  // State Rubrik Penilaian (khusus assessment penugasan — bisa ditambah & diedit Dosen)
+  // State Rubrik Penilaian & Batas File (khusus assessment penugasan — bisa ditambah & diedit Dosen)
   const [rubricText, setRubricText] = useState<string>(assessment.grading_rubric || "");
+  const [maxFileMbInput, setMaxFileMbInput] = useState<string>(
+    String(assessment.max_file_size_mb ?? 4)
+  );
   const [savingRubric, setSavingRubric] = useState<boolean>(false);
   const [rubricSavedMsg, setRubricSavedMsg] = useState<string | null>(null);
 
   async function handleSaveRubric() {
     setSavingRubric(true);
     setRubricSavedMsg(null);
+    const clampedMaxMb = Math.min(4, Math.max(0.5, Number(maxFileMbInput) || 4));
     const supabase = createClient();
     const { error } = await supabase
       .from("assessments")
-      .update({ grading_rubric: rubricText.trim() || null })
+      .update({
+        grading_rubric: rubricText.trim() || null,
+        max_file_size_mb: clampedMaxMb,
+      })
       .eq("id", assessment.id);
     setSavingRubric(false);
     if (error) {
-      alert("Gagal menyimpan rubrik penilaian: " + error.message);
+      alert("Gagal menyimpan pengaturan penugasan: " + error.message);
       return;
     }
-    setRubricSavedMsg("Rubrik penilaian berhasil disimpan!");
+    setMaxFileMbInput(String(clampedMaxMb));
+    setRubricSavedMsg("Rubrik penilaian & batas ukuran file berhasil disimpan!");
     setTimeout(() => setRubricSavedMsg(null), 3000);
     router.refresh();
   }
@@ -1886,26 +1894,42 @@ export default function AssessmentResultsClient({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Rubrik Penilaian Penugasan
+                  Rubrik Penilaian &amp; Batas File Penugasan
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Tambahkan atau edit kriteria penilaian. Rubrik ini ditampilkan ke mahasiswa dan
-                  otomatis menjadi acuan utama penilaian <strong>Gemini AI</strong>.
+                  Atur batas maksimal ukuran file (MB) serta rubrik penilaian. Rubrik tampil ke
+                  mahasiswa dan otomatis menjadi acuan utama penilaian <strong>Gemini AI</strong>.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={savingRubric}
-                onClick={handleSaveRubric}
-                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {savingRubric ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Save className="w-3.5 h-3.5" />
-                )}
-                Simpan Rubrik
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
+                  <label className="text-[11px] font-semibold text-amber-900 whitespace-nowrap">
+                    Maks File (MB):
+                  </label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={4}
+                    step={0.5}
+                    value={maxFileMbInput}
+                    onChange={(e) => setMaxFileMbInput(e.target.value)}
+                    className="w-16 px-2 py-0.5 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-slate-800"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={savingRubric}
+                  onClick={handleSaveRubric}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {savingRubric ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  Simpan Pengaturan
+                </button>
+              </div>
             </div>
             <textarea
               rows={4}

@@ -97,6 +97,7 @@ export interface Assessment {
   submission_mode?: "individual" | "group";
   reference_assessment_id?: string | null;
   grading_rubric?: string | null;
+  max_file_size_mb?: number | null;
   lab_instructions?: string | null;
   initial_topology?: NetworkTopology | null;
   created_by: string | null;

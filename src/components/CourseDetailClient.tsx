@@ -136,6 +136,7 @@ export default function CourseDetailClient({
   const [asSubmissionMode, setAsSubmissionMode] = useState<"individual" | "group">("individual");
   const [asReferenceAssessmentId, setAsReferenceAssessmentId] = useState<string>("");
   const [asGradingRubric, setAsGradingRubric] = useState<string>("");
+  const [asMaxFileMb, setAsMaxFileMb] = useState<string>("4");
   const [asLabInstructions, setAsLabInstructions] = useState("");
   const [asLoading, setAsLoading] = useState(false);
   const [togglingPublishId, setTogglingPublishId] = useState<string | null>(null);
@@ -152,6 +153,7 @@ export default function CourseDetailClient({
   const [editTimeRequireRemote, setEditTimeRequireRemote] = useState(true);
   const [editRefAssessmentId, setEditRefAssessmentId] = useState<string>("");
   const [editGradingRubric, setEditGradingRubric] = useState<string>("");
+  const [editMaxFileMb, setEditMaxFileMb] = useState<string>("4");
   const [editTimeMcSecs, setEditTimeMcSecs] = useState("60");
   const [editTimeEssaySecs, setEditTimeEssaySecs] = useState("180");
   const [savingTime, setSavingTime] = useState(false);
@@ -301,6 +303,10 @@ export default function CourseDetailClient({
         reference_assessment_id:
           asType === "quiz" && asReferenceAssessmentId ? asReferenceAssessmentId : null,
         grading_rubric: asType === "assignment" ? asGradingRubric.trim() || null : null,
+        max_file_size_mb:
+          asType === "assignment"
+            ? Math.min(4, Math.max(0.5, Number(asMaxFileMb) || 4))
+            : 4,
         lab_instructions:
           asType === "network_lab" || asType === "diagram_lab"
             ? asLabInstructions.trim() || null
@@ -326,6 +332,7 @@ export default function CourseDetailClient({
     setAsSubmissionMode("individual");
     setAsReferenceAssessmentId("");
     setAsGradingRubric("");
+    setAsMaxFileMb("4");
     router.refresh();
   }
 
@@ -420,6 +427,7 @@ export default function CourseDetailClient({
     setEditTimeRequireRemote(a.require_remote_check !== false);
     setEditRefAssessmentId(a.reference_assessment_id || "");
     setEditGradingRubric(a.grading_rubric || "");
+    setEditMaxFileMb(String(a.max_file_size_mb ?? 4));
     setEditTimeDuration(String(a.duration_minutes || 60));
     setEditTimeMcSecs(String(a.mc_seconds ?? 60));
     setEditTimeEssaySecs(String(a.essay_seconds ?? 180));
@@ -436,6 +444,7 @@ export default function CourseDetailClient({
     };
     if (editingTimeAsmt.type === "assignment") {
       updatePayload.grading_rubric = editGradingRubric.trim() || null;
+      updatePayload.max_file_size_mb = Math.min(4, Math.max(0.5, Number(editMaxFileMb) || 4));
     } else {
       updatePayload.duration_minutes =
         (editingTimeAsmt.type === "network_lab" || editingTimeAsmt.type === "diagram_lab") &&
@@ -1247,24 +1256,43 @@ export default function CourseDetailClient({
                 )}
                 {asType === "assignment" && (
                   <>
-                    <div className="md:col-span-2">
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Mode Pengumpulan Penugasan (Upload Google Drive)
-                      </label>
-                      <select
-                        value={asSubmissionMode}
-                        onChange={(e) =>
-                          setAsSubmissionMode(e.target.value as "individual" | "group")
-                        }
-                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
-                      >
-                        <option value="individual">
-                          Individu — Setiap mahasiswa mengumpulkan file masing-masing
-                        </option>
-                        <option value="group">
-                          Kelompok — Semua anggota bisa upload; jika salah satu sudah upload, anggota lain tidak perlu upload lagi
-                        </option>
-                      </select>
+                    <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Mode Pengumpulan Penugasan (Upload Google Drive)
+                        </label>
+                        <select
+                          value={asSubmissionMode}
+                          onChange={(e) =>
+                            setAsSubmissionMode(e.target.value as "individual" | "group")
+                          }
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                        >
+                          <option value="individual">
+                            Individu — Setiap mahasiswa mengumpulkan file masing-masing
+                          </option>
+                          <option value="group">
+                            Kelompok — Semua anggota bisa upload; jika salah satu sudah upload, anggota lain tidak perlu upload lagi
+                          </option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Maks. Ukuran File (MB)
+                        </label>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={4}
+                          step={0.5}
+                          value={asMaxFileMb}
+                          onChange={(e) => setAsMaxFileMb(e.target.value)}
+                          className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                        />
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          0.5 – 4 MB (batas aman server)
+                        </p>
+                      </div>
                     </div>
                     <div className="md:col-span-2">
                       <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -2407,19 +2435,38 @@ export default function CourseDetailClient({
               </div>
 
               {editingTimeAsmt.type === "assignment" ? (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Rubrik Penilaian (Acuan Mahasiswa, Dosen &amp; Gemini AI)
-                  </label>
-                  <textarea
-                    rows={5}
-                    value={editGradingRubric}
-                    onChange={(e) => setEditGradingRubric(e.target.value)}
-                    placeholder={
-                      "Contoh:\n1. Kelengkapan isi & kesesuaian topik (40%)\n2. Analisis & ketepatan hasil (35%)\n3. Kerapian format & referensi (25%)"
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Maksimal Ukuran File Upload (MB)
+                    </label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={4}
+                      step={0.5}
+                      value={editMaxFileMb}
+                      onChange={(e) => setEditMaxFileMb(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Rentang yang didukung: 0.5 MB hingga 4 MB (batas aman server Vercel).
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Rubrik Penilaian (Acuan Mahasiswa, Dosen &amp; Gemini AI)
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={editGradingRubric}
+                      onChange={(e) => setEditGradingRubric(e.target.value)}
+                      placeholder={
+                        "Contoh:\n1. Kelengkapan isi & kesesuaian topik (40%)\n2. Analisis & ketepatan hasil (35%)\n3. Kerapian format & referensi (25%)"
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
                 </div>
               ) : (
                 <>

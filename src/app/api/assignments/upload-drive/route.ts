@@ -271,6 +271,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Matakuliah tidak ditemukan." }, { status: 404 });
     }
 
+    // Validasi batas maksimal ukuran file yang ditentukan Dosen (maks aman server 4 MB)
+    const maxFileMb = Math.min(4, Math.max(0.5, Number(assessment.max_file_size_mb) || 4));
+    if (file.size > maxFileMb * 1024 * 1024) {
+      const actualMb = (file.size / (1024 * 1024)).toFixed(2);
+      return NextResponse.json(
+        {
+          error: `Ukuran file terlalu besar (${actualMb} MB). Batas maksimal penugasan ini adalah ${maxFileMb} MB.`,
+        },
+        { status: 413 }
+      );
+    }
+
     // Jika mode kelompok, semua anggota kelompok (ketua maupun anggota) boleh mengupload.
     // Namun jika salah satu anggota kelompok sudah mengupload, anggota lain tidak perlu/tidak boleh upload ganda.
     let resolvedGroupId: string | null = null;
