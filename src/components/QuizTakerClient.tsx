@@ -193,6 +193,7 @@ export default function QuizTakerClient({
   const awaySecondsRef = useRef<number>(totalAwaySeconds);
   const attemptIdRef = useRef<string | null>(attemptId);
   const answersRef = useRef<Record<string, string>>(answers);
+  const lastSavedMapRef = useRef<Record<string, string>>({ ...initialAnswers });
 
   // Helper sinkron agar answersRef.current SELALU up-to-date seketika (mencegah jawaban simulasi/essay hilang saat submit cepat)
   const setAnswerValue = useCallback((questionId: string, val: string) => {
@@ -614,7 +615,12 @@ export default function QuizTakerClient({
             points_awarded: essayDefaultPts,
           };
 
-    await supabase.from("quiz_answers").upsert(row, { onConflict: "attempt_id,question_id" });
+    const { error } = await supabase
+      .from("quiz_answers")
+      .upsert(row, { onConflict: "attempt_id,question_id" });
+    if (!error) {
+      lastSavedMapRef.current[q.id] = val;
+    }
   }, []);
 
   // Submit seluruh kuis
@@ -981,15 +987,17 @@ export default function QuizTakerClient({
     setStarted(true);
   }
 
-  // Auto-save soal aktif setiap 15 detik (mencegah jawaban simulasi Cisco / Draw.io / Essay hilang jika browser ter-refresh)
+  // Auto-save soal aktif setiap 5 detik HANYA jika jawaban berubah (dirty-check -> hemat beban database!)
   useEffect(() => {
     if (!started || submitted || !attemptId) return;
     const interval = setInterval(() => {
       const currQ = orderedQuestions[currentIndex];
-      if (currQ && (answersRef.current[currQ.id] || "").trim().length > 0) {
+      if (!currQ) return;
+      const currVal = answersRef.current[currQ.id] || "";
+      if (currVal.trim().length > 0 && currVal !== (lastSavedMapRef.current[currQ.id] || "")) {
         saveSingleAnswer(currQ);
       }
-    }, 15000);
+    }, 5000);
     return () => clearInterval(interval);
   }, [attemptId, currentIndex, orderedQuestions, saveSingleAnswer, started, submitted]);
 
@@ -1796,7 +1804,7 @@ export default function QuizTakerClient({
                     heightClass="h-[calc(100vh-16rem)] min-h-[560px]"
                   />
                   <p className="text-[11px] text-slate-500">
-                    * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas Draw.io di atas (tersimpan otomatis tiap 15 detik), lalu klik Simpan &amp; Next.
+                    * Buat diagram (Flowchart / Activity / Use Case / ERD) pada kanvas Draw.io di atas (tersimpan otomatis tiap 5 detik), lalu klik Simpan &amp; Next.
                   </p>
                 </div>
               ) : currentQuestion.type === "cisco_sim" ? (
@@ -1810,7 +1818,7 @@ export default function QuizTakerClient({
                     heightClass="h-[calc(100vh-16rem)] min-h-[560px]"
                   />
                   <p className="text-[11px] text-slate-500">
-                    * Rancang topologi &amp; konfigurasi IP/CLI Cisco di atas (tersimpan otomatis tiap 15 detik), lalu klik Simpan &amp; Next.
+                    * Rancang topologi &amp; konfigurasi IP/CLI Cisco di atas (tersimpan otomatis tiap 5 detik), lalu klik Simpan &amp; Next.
                   </p>
                 </div>
               ) : (
