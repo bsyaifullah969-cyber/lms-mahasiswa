@@ -337,6 +337,10 @@ export async function POST(req: NextRequest) {
 
     const arrayBuf = await file.arrayBuffer();
     const fileBuffer = Buffer.from(arrayBuf);
+    const safeMimeType =
+      !file.type || file.type.startsWith("application/vnd.google-apps.")
+        ? "application/octet-stream"
+        : file.type;
     const courseFolderName = `${course.code} - ${course.name}`;
     const prefixName = resolvedGroupId
       ? `[${groupLabel}]`
@@ -350,7 +354,7 @@ export async function POST(req: NextRequest) {
         process.env.GOOGLE_DRIVE_APPS_SCRIPT_URL,
         courseFolderName,
         driveFileName,
-        file.type,
+        safeMimeType,
         fileBuffer
       );
     } else if (

@@ -144,6 +144,14 @@ export default function AssignmentSubmitClient({
       setErrorMsg("Pilih file tugas yang akan diupload.");
       return;
     }
+    const maxBytes = 4 * 1024 * 1024; // Batas aman Vercel Serverless (4.5 MB)
+    if (file.size > maxBytes) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      setErrorMsg(
+        `Ukuran file terlalu besar (${sizeMb} MB). Maksimal ukuran file yang didukung adalah 4 MB. Silakan kompres file PDF/dokumen Anda terlebih dahulu (misalnya di ilovepdf.com/compress_pdf), lalu upload ulang.`
+      );
+      return;
+    }
     if (isGroupMode && !myGroup) {
       setErrorMsg("Anda belum tergabung dalam kelompok pada penugasan ini.");
       return;
@@ -168,14 +176,30 @@ export default function AssignmentSubmitClient({
         method: "POST",
         body: fd,
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { error?: string; submission?: AssignmentSubmission } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        if (res.status === 413 || rawText.includes("Request Entity Too Large")) {
+          setErrorMsg(
+            "Ukuran file melebihi batas maksimal server (4 MB). Silakan kompres file PDF/dokumen terlebih dahulu lalu upload ulang."
+          );
+        } else {
+          setErrorMsg(`Gagal mengupload file (HTTP ${res.status}): ${rawText.slice(0, 140)}`);
+        }
+        setLoading(false);
+        return;
+      }
       if (!res.ok) {
         setErrorMsg(data.error || "Gagal mengupload file ke Google Drive.");
         setLoading(false);
         return;
       }
 
-      setSubmission(data.submission as AssignmentSubmission);
+      if (data.submission) {
+        setSubmission(data.submission);
+      }
       setFile(null);
       router.refresh();
     } catch (err) {
@@ -442,9 +466,9 @@ export default function AssignmentSubmitClient({
                 className="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
               />
               <p className="text-[11px] text-slate-400 mt-1">
-                File tidak disimpan di database Supabase, melainkan langsung diupload ke folder
-                Google Drive matakuliah ini. Format PDF/DOCX/TXT juga otomatis dibaca sebagai
-                referensi koreksi Essay AI Gemini.
+                Maksimal ukuran file <strong>4 MB</strong> (format <strong>.pdf / .docx / .txt</strong>;
+                jika PDF &gt; 4 MB silakan kompres terlebih dahulu). File langsung tersimpan di
+                Google Drive matakuliah ini dan otomatis dibaca sebagai acuan penilaian Gemini AI.
               </p>
             </div>
 
