@@ -80,6 +80,10 @@ export async function detectRemoteEnvironment(): Promise<RemoteCheckResult> {
     "__fxdriver_evaluate",
     "__driver_unwrapped",
     "__webdriver_script_fn",
+    "__browser_use",
+    "__manus",
+    "__comet",
+    "__perplexity",
   ];
   const foundAutoKey = automationKeys.find((k) => k in win || k in doc);
   const hasCdcKey =
