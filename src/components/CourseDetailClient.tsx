@@ -1639,10 +1639,10 @@ export default function CourseDetailClient({
                               type="button"
                               onClick={() => openEditTimeModal(a)}
                               className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold cursor-pointer"
-                              title="Tambah / edit rubrik penilaian & batas waktu"
+                              title="Edit waktu pengumpulan, batas file & rubrik penilaian"
                             >
                               <Pencil className="w-3.5 h-3.5" />
-                              Edit Rubrik
+                              Edit Waktu &amp; Rubrik
                             </button>
                           </>
                         )}

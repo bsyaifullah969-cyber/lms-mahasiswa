@@ -112,7 +112,15 @@ export default function AssessmentResultsClient({
   const [groupImportLoading, setGroupImportLoading] = useState(false);
   const [groupImportMsg, setGroupImportMsg] = useState<string | null>(null);
 
-  // State Rubrik Penilaian & Batas File (khusus assessment penugasan — bisa ditambah & diedit Dosen)
+  // State Waktu Pengumpulan, Rubrik Penilaian & Batas File (khusus assessment penugasan — bisa ditambah & diedit Dosen)
+  const [dueDateInput, setDueDateInput] = useState<string>(() => {
+    const d = new Date(assessment.due_date);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+  });
   const [rubricText, setRubricText] = useState<string>(assessment.grading_rubric || "");
   const [maxFileMbInput, setMaxFileMbInput] = useState<string>(
     String(assessment.max_file_size_mb ?? 15)
@@ -121,6 +129,10 @@ export default function AssessmentResultsClient({
   const [rubricSavedMsg, setRubricSavedMsg] = useState<string | null>(null);
 
   async function handleSaveRubric() {
+    if (!dueDateInput) {
+      alert("Batas waktu pengumpulan wajib diisi.");
+      return;
+    }
     setSavingRubric(true);
     setRubricSavedMsg(null);
     const clampedMaxMb = Math.min(15, Math.max(0.5, Number(maxFileMbInput) || 15));
@@ -128,6 +140,7 @@ export default function AssessmentResultsClient({
     const { error } = await supabase
       .from("assessments")
       .update({
+        due_date: new Date(dueDateInput).toISOString(),
         grading_rubric: rubricText.trim() || null,
         max_file_size_mb: clampedMaxMb,
       })
@@ -138,7 +151,7 @@ export default function AssessmentResultsClient({
       return;
     }
     setMaxFileMbInput(String(clampedMaxMb));
-    setRubricSavedMsg("Rubrik penilaian & batas ukuran file berhasil disimpan!");
+    setRubricSavedMsg("Waktu pengumpulan, batas file & rubrik berhasil disimpan!");
     setTimeout(() => setRubricSavedMsg(null), 3000);
     router.refresh();
   }
@@ -1926,14 +1939,25 @@ export default function AssessmentResultsClient({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Rubrik Penilaian &amp; Batas File Penugasan
+                  Pengaturan Waktu Pengumpulan, Batas File &amp; Rubrik
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Atur batas maksimal ukuran file (MB) serta rubrik penilaian. Rubrik tampil ke
-                  mahasiswa dan otomatis menjadi acuan utama penilaian <strong>Gemini AI</strong>.
+                  Edit tenggat waktu pengumpulan, batas maksimal file (MB), serta rubrik penilaian
+                  (tampil ke mahasiswa &amp; menjadi acuan <strong>Gemini AI</strong>).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
+                  <label className="text-[11px] font-semibold text-amber-900 whitespace-nowrap inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" /> Batas Waktu:
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={dueDateInput}
+                    onChange={(e) => setDueDateInput(e.target.value)}
+                    className="px-2 py-0.5 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-slate-800"
+                  />
+                </div>
                 <div className="flex items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5">
                   <label className="text-[11px] font-semibold text-amber-900 whitespace-nowrap">
                     Maks File (MB):
